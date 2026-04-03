@@ -9,7 +9,7 @@ router = APIRouter(prefix="/institutions", tags=["institutions"])
 
 
 @router.get("")
-def list_institutions():
+def list_institutions() -> list[dict]:
     db: Session = SessionLocal()
     try:
         rows = db.execute(select(Institution)).scalars().all()
