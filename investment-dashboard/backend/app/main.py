@@ -9,6 +9,11 @@ from app.db.base import Base
 from app.db.seed import seed_institutions
 from app.db.session import engine
 
+from app.db.models.account import Account  # noqa: F401
+from app.db.models.asset import Asset  # noqa: F401
+from app.db.models.institution import Institution  # noqa: F401
+from app.db.models.transaction import Transaction  # noqa: F401
+
 setup_logging()
 
 

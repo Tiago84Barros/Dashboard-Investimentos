@@ -20,5 +20,3 @@ class Asset(Base):
     )
 
     transactions = relationship("Transaction", back_populates="asset", cascade="all, delete-orphan")
-    position_snapshots = relationship("PositionSnapshot", back_populates="asset", cascade="all, delete-orphan")
-    incomes = relationship("Income", back_populates="asset", cascade="all, delete-orphan")
