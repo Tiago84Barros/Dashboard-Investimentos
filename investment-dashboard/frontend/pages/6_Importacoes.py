@@ -1,103 +1,106 @@
-import csv
-import io
-import uuid
-from datetime import datetime, timezone
+from __future__ import annotations
 
-import pandas as pd
+import os
+
+import requests
 import streamlit as st
 
-from api_client import create_transaction, get_accounts, get_assets, create_asset
+API_BASE = os.getenv("API_BASE_URL", "http://localhost:8000/api/v1")
 
 st.set_page_config(page_title="Importações", page_icon="📥", layout="wide")
-st.title("📥 Importação de Extratos")
+st.title("📥 Importação de Dados — B3")
 
-st.info(
-    "Importe seu extrato em CSV no formato padrão. "
-    "Baixe o modelo abaixo, preencha e faça o upload."
-)
+st.markdown("""
+### Como exportar o arquivo da B3
 
-# ── Modelo para download ───────────────────────────────────────────────────────
-TEMPLATE = "ticker,tipo,quantidade,preco,total,moeda,data\n" \
-           "PETR4,buy,100,32.50,3250.00,BRL,2026-01-10\n" \
-           "KNRI11,buy,20,148.20,2964.00,BRL,2026-01-11\n"
+1. Acesse **[investidor.b3.com.br](https://investidor.b3.com.br)**
+2. Faça login com seu CPF
+3. Vá em **Extratos e Informativos → Movimentação**
+4. Selecione o período desejado e clique em **Exportar**
+5. Faça o upload do arquivo `.xlsx` aqui abaixo
 
-st.download_button(
-    "⬇️ Baixar Modelo CSV",
-    data=TEMPLATE,
-    file_name="modelo_importacao.csv",
-    mime="text/csv",
-)
+> O sistema importa automaticamente: compras, vendas, dividendos, JCP,
+> rendimentos de FIIs, bonificações e desdobramentos.
+> Duplicatas são detectadas e ignoradas — você pode importar o mesmo arquivo várias vezes sem problemas.
+""")
 
 st.divider()
 
-try:
-    accounts = get_accounts()
-    assets = get_assets()
-except Exception as e:
-    st.error(f"Erro ao carregar dados: {e}")
-    st.stop()
-
-if not accounts:
-    st.warning("Cadastre pelo menos uma conta antes de importar.")
-    st.stop()
-
-acc_map = {f"{a['name']} (id:{a['id']})": a["id"] for a in accounts}
-asset_ticker_map = {a["ticker"]: a["id"] for a in assets}
-asset_name_map = {a["ticker"]: a["name"] for a in assets}
-
-selected_acc = st.selectbox("Conta de destino", list(acc_map.keys()))
-uploaded = st.file_uploader("Selecione o arquivo CSV", type=["csv"])
+uploaded = st.file_uploader(
+    "Selecione o arquivo de Movimentação da B3 (.xlsx)",
+    type=["xlsx"],
+    help="Arquivo exportado em: investidor.b3.com.br → Extratos e Informativos → Movimentação",
+)
 
 if uploaded:
-    try:
-        content = uploaded.read().decode("utf-8")
-        reader = csv.DictReader(io.StringIO(content))
-        rows = list(reader)
-        df_preview = pd.DataFrame(rows)
-        st.subheader("Pré-visualização")
-        st.dataframe(df_preview, use_container_width=True)
+    st.info(f"Arquivo carregado: **{uploaded.name}** ({uploaded.size / 1024:.1f} KB)")
 
-        if st.button("✅ Confirmar Importação"):
-            ok, erros = 0, []
-            for i, row in enumerate(rows, start=2):
-                ticker = row.get("ticker", "").strip().upper()
-                if not ticker:
-                    erros.append(f"Linha {i}: ticker vazio")
-                    continue
+    col1, col2 = st.columns([1, 3])
+    with col1:
+        confirmar = st.button("✅ Importar agora", type="primary", use_container_width=True)
 
-                if ticker not in asset_ticker_map:
-                    new_asset = create_asset({
-                        "ticker": ticker,
-                        "name": row.get("nome", ticker),
-                        "type": "stock",
-                        "currency": row.get("moeda", "BRL"),
-                        "country": "BR",
-                    })
-                    asset_ticker_map[ticker] = new_asset["id"]
+    if confirmar:
+        with st.spinner("Processando arquivo..."):
+            try:
+                resp = requests.post(
+                    f"{API_BASE}/imports/b3-movimentacao",
+                    files={"file": (uploaded.name, uploaded.getvalue(),
+                                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+                    timeout=60,
+                )
 
-                try:
-                    tx_date = datetime.strptime(row["data"].strip(), "%Y-%m-%d").replace(tzinfo=timezone.utc)
-                    create_transaction({
-                        "account_id": acc_map[selected_acc],
-                        "asset_id": asset_ticker_map[ticker],
-                        "type": row["tipo"].strip(),
-                        "quantity": float(row["quantidade"]),
-                        "price": float(row["preco"]),
-                        "total": float(row["total"]),
-                        "currency": row.get("moeda", "BRL").strip(),
-                        "date": tx_date.isoformat(),
-                        "external_id": f"csv-{ticker}-{row['data'].strip()}-{uuid.uuid4().hex[:8]}",
-                    })
-                    ok += 1
-                except Exception as e:
-                    erros.append(f"Linha {i} ({ticker}): {e}")
+                if resp.status_code == 200:
+                    result = resp.json()
 
-            st.success(f"{ok} transações importadas com sucesso!")
-            if erros:
-                st.warning("Erros encontrados:")
-                for err in erros:
-                    st.write(f"• {err}")
-            st.cache_data.clear()
+                    st.success("Importação concluída!")
 
-    except Exception as e:
-        st.error(f"Erro ao processar arquivo: {e}")
+                    c1, c2, c3, c4 = st.columns(4)
+                    c1.metric("Transações importadas", result["transactions_imported"])
+                    c2.metric("Rendimentos importados", result["incomes_imported"])
+                    c3.metric("Duplicatas ignoradas", result["duplicates_skipped"])
+                    c4.metric("Linhas ignoradas", result["rows_skipped"])
+
+                    if result["errors"]:
+                        with st.expander(f"⚠️ {len(result['errors'])} aviso(s)"):
+                            for err in result["errors"]:
+                                st.write(f"• {err}")
+
+                    st.cache_data.clear()
+
+                else:
+                    detail = resp.json().get("detail", resp.text)
+                    st.error(f"Erro na importação: {detail}")
+
+            except Exception as e:
+                st.error(f"Erro ao enviar arquivo: {e}")
+
+st.divider()
+
+st.subheader("ℹ️ O que é importado")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    st.markdown("""
+**Transações reconhecidas:**
+- Compra
+- Transferência - Liquidação (compra/venda)
+- Desdobramento de ações
+- Bonificação em ativos
+- Aplicação (renda fixa)
+- Resgate antecipado
+""")
+
+with col2:
+    st.markdown("""
+**Rendimentos reconhecidos:**
+- Dividendo
+- Juros Sobre Capital Próprio (JCP)
+- Rendimento (FIIs)
+- Reembolso
+- Pagamento de prêmio/rendimentos
+
+**Ignorados automaticamente:**
+- Empréstimo de ações
+- Atualizações de posição
+""")
