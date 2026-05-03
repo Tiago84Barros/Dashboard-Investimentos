@@ -1,4 +1,6 @@
-from datetime import date, datetime
+import datetime as dt
+
+from datetime import datetime
 
 from sqlalchemy import Date, DateTime, ForeignKey, Numeric, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -32,7 +34,7 @@ class PositionSnapshot(Base):
     avg_price: Mapped[float] = mapped_column(Numeric(18, 6), nullable=False)
     market_price: Mapped[float] = mapped_column(Numeric(18, 6), nullable=False)
     total_value: Mapped[float] = mapped_column(Numeric(18, 2), nullable=False)
-    reference_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    reference_date: Mapped[dt.date] = mapped_column(Date, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,7 +15,7 @@ router = APIRouter(prefix="/accounts", tags=["accounts"])
 
 
 @router.get("", response_model=list[AccountOut])
-def list_accounts(institution_id: int | None = None, db: Session = Depends(get_db)):
+def list_accounts(institution_id: Optional[int] = None, db: Session = Depends(get_db)):
     q = select(Account)
     if institution_id:
         q = q.where(Account.institution_id == institution_id)

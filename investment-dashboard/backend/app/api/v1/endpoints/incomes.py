@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,8 +17,8 @@ router = APIRouter(prefix="/incomes", tags=["incomes"])
 
 @router.get("", response_model=list[IncomeOut])
 def list_incomes(
-    account_id: int | None = Query(None),
-    asset_id: int | None = Query(None),
+    account_id: Optional[int] = Query(None),
+    asset_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
 ):
     q = select(Income).order_by(Income.date.desc())

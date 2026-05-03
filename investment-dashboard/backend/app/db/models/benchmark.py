@@ -1,4 +1,4 @@
-from datetime import date, datetime
+import datetime as dt
 
 from sqlalchemy import Date, DateTime, Numeric, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
@@ -15,7 +15,7 @@ class Benchmark(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     value: Mapped[float] = mapped_column(Numeric(18, 6), nullable=False)
-    date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
-    created_at: Mapped[datetime] = mapped_column(
+    date: Mapped[dt.date] = mapped_column(Date, nullable=False, index=True)
+    created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

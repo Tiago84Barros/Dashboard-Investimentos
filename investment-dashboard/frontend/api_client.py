@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import os
+from typing import Optional
 
 import requests
 
@@ -30,7 +33,7 @@ def get_institutions() -> list[dict]:
     return _get("/institutions")
 
 
-def get_accounts(institution_id: int | None = None) -> list[dict]:
+def get_accounts(institution_id: Optional[int] = None) -> list[dict]:
     path = "/accounts"
     if institution_id:
         path += f"?institution_id={institution_id}"
@@ -41,7 +44,7 @@ def get_assets() -> list[dict]:
     return _get("/assets")
 
 
-def get_transactions(account_id: int | None = None, asset_id: int | None = None) -> list[dict]:
+def get_transactions(account_id: Optional[int] = None, asset_id: Optional[int] = None) -> list[dict]:
     params = []
     if account_id:
         params.append(f"account_id={account_id}")
@@ -51,7 +54,7 @@ def get_transactions(account_id: int | None = None, asset_id: int | None = None)
     return _get(path)
 
 
-def get_incomes(account_id: int | None = None) -> list[dict]:
+def get_incomes(account_id: Optional[int] = None) -> list[dict]:
     path = "/incomes"
     if account_id:
         path += f"?account_id={account_id}"

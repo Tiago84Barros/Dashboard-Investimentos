@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,8 +17,8 @@ router = APIRouter(prefix="/transactions", tags=["transactions"])
 
 @router.get("", response_model=list[TransactionOut])
 def list_transactions(
-    account_id: int | None = Query(None),
-    asset_id: int | None = Query(None),
+    account_id: Optional[int] = Query(None),
+    asset_id: Optional[int] = Query(None),
     limit: int = Query(200, le=1000),
     db: Session = Depends(get_db),
 ):
