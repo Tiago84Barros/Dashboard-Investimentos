@@ -1,0 +1,37 @@
+services:
+  db:
+    image: postgres:16
+    container_name: investment_dashboard_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: investment_dashboard
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "5432:5432"
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: infra/docker/backend.Dockerfile
+    container_name: investment_dashboard_backend
+    depends_on:
+      - db
+    ports:
+      - "8000:8000"
+    env_file:
+      - ../../backend/.env
+    volumes:
+      - ../../backend:/app
+
+  frontend:
+    build:
+      context: ../..
+      dockerfile: infra/docker/frontend.Dockerfile
+    container_name: investment_dashboard_frontend
+    depends_on:
+      - backend
+    ports:
+      - "8501:8501"
+    volumes:
+      - ../../frontend:/app
