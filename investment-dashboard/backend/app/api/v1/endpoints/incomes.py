@@ -1,0 +1,48 @@
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.deps import get_db
+from app.db.models.account import Account
+from app.db.models.asset import Asset
+from app.db.models.income import Income
+from app.schemas.income import IncomeCreate, IncomeOut
+
+router = APIRouter(prefix="/incomes", tags=["incomes"])
+
+
+@router.get("", response_model=list[IncomeOut])
+def list_incomes(
+    account_id: int | None = Query(None),
+    asset_id: int | None = Query(None),
+    db: Session = Depends(get_db),
+):
+    q = select(Income).order_by(Income.date.desc())
+    if account_id:
+        q = q.where(Income.account_id == account_id)
+    if asset_id:
+        q = q.where(Income.asset_id == asset_id)
+    return db.execute(q).scalars().all()
+
+
+@router.post("", response_model=IncomeOut, status_code=status.HTTP_201_CREATED)
+def create_income(payload: IncomeCreate, db: Session = Depends(get_db)):
+    if not db.get(Account, payload.account_id):
+        raise HTTPException(status_code=404, detail="Conta não encontrada")
+    if not db.get(Asset, payload.asset_id):
+        raise HTTPException(status_code=404, detail="Ativo não encontrado")
+
+    income = Income(**payload.model_dump())
+    db.add(income)
+    db.commit()
+    db.refresh(income)
+    return income
+
+
+@router.delete("/{income_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_income(income_id: int, db: Session = Depends(get_db)):
+    income = db.get(Income, income_id)
+    if not income:
+        raise HTTPException(status_code=404, detail="Renda não encontrada")
+    db.delete(income)
+    db.commit()

@@ -1,10 +1,18 @@
 from fastapi import APIRouter
 
+from app.api.v1.endpoints.accounts import router as accounts_router
+from app.api.v1.endpoints.assets import router as assets_router
 from app.api.v1.endpoints.health import router as health_router
+from app.api.v1.endpoints.incomes import router as incomes_router
 from app.api.v1.endpoints.institutions import router as institutions_router
 from app.api.v1.endpoints.portfolio import router as portfolio_router
+from app.api.v1.endpoints.transactions import router as transactions_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
 api_router.include_router(institutions_router)
+api_router.include_router(accounts_router)
+api_router.include_router(assets_router)
+api_router.include_router(transactions_router)
+api_router.include_router(incomes_router)
 api_router.include_router(portfolio_router)

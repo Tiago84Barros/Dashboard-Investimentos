@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.v1.router import api_router
 from app.core.config import settings
@@ -9,10 +10,7 @@ from app.db.base import Base
 from app.db.seed import seed_institutions
 from app.db.session import engine
 
-from app.db.models.account import Account  # noqa: F401
-from app.db.models.asset import Asset  # noqa: F401
-from app.db.models.institution import Institution  # noqa: F401
-from app.db.models.transaction import Transaction  # noqa: F401
+import app.db.models  # noqa: F401 — garante que todos os modelos são registrados no metadata
 
 setup_logging()
 
@@ -28,6 +26,13 @@ app = FastAPI(
     title=settings.APP_NAME,
     debug=settings.APP_DEBUG,
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 app.include_router(api_router, prefix=settings.API_V1_PREFIX)

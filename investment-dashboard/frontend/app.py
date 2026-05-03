@@ -1,69 +1,69 @@
-import requests
 import pandas as pd
+import plotly.express as px
 import streamlit as st
 
-API_URL = "http://localhost:8000/api/v1/portfolio"
+from api_client import get_portfolio
+
+st.set_page_config(
+    page_title="Dashboard de Investimentos",
+    page_icon="📊",
+    layout="wide",
+)
+
+st.title("📊 Dashboard de Investimentos")
 
 
-def load_portfolio():
-    response = requests.get(API_URL)
-
-    if response.status_code != 200:
-        st.error("Erro ao carregar portfólio")
+@st.cache_data(ttl=60)
+def load_portfolio() -> pd.DataFrame:
+    try:
+        data = get_portfolio()
+        return pd.DataFrame(data) if data else pd.DataFrame()
+    except Exception as e:
+        st.error(f"Erro ao conectar na API: {e}")
         return pd.DataFrame()
 
-    data = response.json()
-    return pd.DataFrame(data)
 
+df = load_portfolio()
 
-def main():
-    st.set_page_config(
-        page_title="Dashboard de Investimentos",
-        layout="wide",
-    )
+if df.empty:
+    st.warning("Nenhuma posição encontrada. Importe transações na página **Importações**.")
+    st.stop()
 
-    st.title("📊 Dashboard de Investimentos")
+# ── Métricas ──────────────────────────────────────────────────────────────────
+total_cost = df["gross_cost"].sum()
+total_assets = len(df)
 
-    df = load_portfolio()
+col1, col2, col3 = st.columns(3)
+col1.metric("Patrimônio Investido", f"R$ {total_cost:,.2f}")
+col2.metric("Ativos na Carteira", total_assets)
+col3.metric("Preço Médio Médio", f"R$ {df['avg_price'].mean():,.2f}")
 
-    if df.empty:
-        st.warning("Nenhum dado encontrado")
-        return
+st.divider()
 
-    # =========================
-    # MÉTRICAS
-    # =========================
-    total_cost = df["gross_cost"].sum()
-    total_assets = len(df)
-    total_positions = df["quantity"].sum()
+# ── Posições ──────────────────────────────────────────────────────────────────
+st.subheader("📌 Posições")
 
-    col1, col2, col3 = st.columns(3)
+df_display = df.copy()
+df_display.columns = ["Ticker", "Ativo", "Tipo", "Moeda", "País", "Qtd", "Preço Médio", "Custo Total"]
+df_display["Preço Médio"] = df_display["Preço Médio"].map(lambda x: f"R$ {x:,.2f}")
+df_display["Custo Total"] = df_display["Custo Total"].map(lambda x: f"R$ {x:,.2f}")
 
-    col1.metric("Patrimônio Investido", f"R$ {total_cost:,.2f}")
-    col2.metric("Ativos na Carteira", total_assets)
-    col3.metric("Quantidade Total", f"{total_positions:.2f}")
+st.dataframe(df_display, use_container_width=True, hide_index=True)
 
-    st.divider()
+st.divider()
 
-    # =========================
-    # TABELA
-    # =========================
-    st.subheader("📌 Posições")
+# ── Gráficos ──────────────────────────────────────────────────────────────────
+col_pie, col_bar = st.columns(2)
 
-    df_display = df.copy()
-    df_display["gross_cost"] = df_display["gross_cost"].map(lambda x: f"R$ {x:,.2f}")
+with col_pie:
+    st.subheader("🥧 Alocação por Ativo")
+    fig_pie = px.pie(df, values="gross_cost", names="ticker", hole=0.4)
+    fig_pie.update_traces(textposition="inside", textinfo="percent+label")
+    st.plotly_chart(fig_pie, use_container_width=True)
 
-    st.dataframe(df_display, use_container_width=True)
-
-    # =========================
-    # GRÁFICO
-    # =========================
-    st.subheader("📊 Alocação por Ativo")
-
-    allocation = df.groupby("ticker")["gross_cost"].sum()
-
-    st.bar_chart(allocation)
-
-
-if __name__ == "__main__":
-    main()
+with col_bar:
+    st.subheader("📊 Custo Total por Tipo")
+    by_type = df.groupby("asset_type")["gross_cost"].sum().reset_index()
+    fig_bar = px.bar(by_type, x="asset_type", y="gross_cost", text_auto=".2s",
+                     labels={"asset_type": "Tipo", "gross_cost": "Custo (R$)"})
+    st.plotly_chart(fig_bar, use_container_width=True)
