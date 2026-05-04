@@ -57,6 +57,11 @@ SKIP_TYPES = {
     "empréstimo",
     "atualização",
     "transf. sem financeiro",
+    # Compras/vendas via liquidação — já cobertas pelo arquivo de Negociação
+    "transferência - liquidação_credito",
+    "transferência - liquidação_debito",
+    "compra",
+    "venda",
 }
 
 ASSET_TYPE_MAP = {
@@ -203,16 +208,23 @@ def parse_b3_movimentacao(file_bytes: bytes, db: Session) -> dict:
                     stats["duplicates"] += 1
                     continue
 
-                income = Income(
-                    account_id=account.id,
-                    asset_id=asset.id,
-                    amount=valor,
-                    currency="BRL",
-                    date=tx_date,
-                    type=INCOME_TYPES[mov_lower],
-                )
-                db.add(income)
-                stats["incomes"] += 1
+                try:
+                    sp = db.begin_nested()
+                    income = Income(
+                        account_id=account.id,
+                        asset_id=asset.id,
+                        amount=valor,
+                        currency="BRL",
+                        date=tx_date,
+                        type=INCOME_TYPES[mov_lower],
+                    )
+                    db.add(income)
+                    db.flush()
+                    sp.commit()
+                    stats["incomes"] += 1
+                except Exception:
+                    sp.rollback()
+                    stats["duplicates"] += 1
                 continue
 
             # ── TRANSAÇÕES (compra/venda) ──────────────────────────────────────
@@ -243,19 +255,26 @@ def parse_b3_movimentacao(file_bytes: bytes, db: Session) -> dict:
                 stats["duplicates"] += 1
                 continue
 
-            tx = Transaction(
-                account_id=account.id,
-                asset_id=asset.id,
-                type=tx_type,
-                quantity=qtd,
-                price=preco,
-                total=valor,
-                currency="BRL",
-                date=tx_date,
-                external_id=ext_id,
-            )
-            db.add(tx)
-            stats["transactions"] += 1
+            try:
+                sp = db.begin_nested()
+                tx = Transaction(
+                    account_id=account.id,
+                    asset_id=asset.id,
+                    type=tx_type,
+                    quantity=qtd,
+                    price=preco,
+                    total=valor,
+                    currency="BRL",
+                    date=tx_date,
+                    external_id=ext_id,
+                )
+                db.add(tx)
+                db.flush()
+                sp.commit()
+                stats["transactions"] += 1
+            except Exception:
+                sp.rollback()
+                stats["duplicates"] += 1
 
         except Exception as e:
             stats["errors"].append(f"Linha {i + 1}: {e}")
