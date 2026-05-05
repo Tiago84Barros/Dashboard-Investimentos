@@ -12,7 +12,9 @@ from fastapi import APIRouter
 
 router = APIRouter(prefix="/exclusions", tags=["exclusions"])
 
-_FILE = Path(__file__).parent.parent.parent.parent.parent / "excluded_tickers.json"
+# Usa variável de ambiente DATA_DIR ou fallback para o diretório do backend
+_DATA_DIR = Path(os.getenv("DATA_DIR", str(Path(__file__).parent.parent.parent.parent.parent)))
+_FILE = _DATA_DIR / "excluded_tickers.json"
 
 
 def _load() -> list[str]:
