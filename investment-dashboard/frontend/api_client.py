@@ -5,23 +5,23 @@ from typing import Optional
 
 import requests
 
-API_BASE = os.getenv("API_BASE_URL", "http://localhost:8000/api/v1")
+API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8081/api/v1")
 
 
 def _get(path: str) -> list | dict:
-    resp = requests.get(f"{API_BASE}{path}", timeout=10)
+    resp = requests.get(f"{API_BASE}{path}", timeout=15)
     resp.raise_for_status()
     return resp.json()
 
 
 def _post(path: str, payload: dict) -> dict:
-    resp = requests.post(f"{API_BASE}{path}", json=payload, timeout=10)
+    resp = requests.post(f"{API_BASE}{path}", json=payload, timeout=15)
     resp.raise_for_status()
     return resp.json()
 
 
 def _delete(path: str) -> None:
-    resp = requests.delete(f"{API_BASE}{path}", timeout=10)
+    resp = requests.delete(f"{API_BASE}{path}", timeout=15)
     resp.raise_for_status()
 
 

@@ -173,7 +173,9 @@ def parse_b3_movimentacao(file_bytes: bytes, db: Session) -> dict:
             entrada_lower = str(entrada).strip().lower() if entrada else ""
 
             # Ignorar tipos irrelevantes
-            if mov_lower in SKIP_TYPES:
+            # Verifica tanto o tipo isolado quanto o tipo+entrada (chave composta)
+            chave_skip = f"{mov_lower}_{entrada_lower}" if entrada_lower else mov_lower
+            if mov_lower in SKIP_TYPES or chave_skip in SKIP_TYPES:
                 stats["skipped"] += 1
                 continue
 
