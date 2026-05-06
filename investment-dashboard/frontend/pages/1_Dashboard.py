@@ -168,10 +168,18 @@ def _load_prices(tickers: tuple) -> dict:
 
 st.title("📊 Central de Comando")
 
+_info_cold = st.empty()
+_info_cold.info(
+    "⏳ **Aguardando o servidor...** — Na primeira visita do dia o backend pode levar "
+    "até 30–60 segundos para inicializar. Nas próximas visitas será instantâneo.",
+    icon=None,
+)
 with st.spinner("Carregando dados..."):
     try:
         portfolio, incomes, assets, snapshots = _load_all()
+        _info_cold.empty()
     except Exception as exc:
+        _info_cold.empty()
         st.error(f"Não foi possível conectar ao servidor: {exc}")
         st.info("Certifique-se de que o backend está rodando em http://127.0.0.1:8081")
         st.stop()

@@ -150,10 +150,18 @@ def load_prices(tickers: tuple) -> dict:
     except Exception:
         return {}
 
+_info_cold = st.empty()
+_info_cold.info(
+    "⏳ **Aguardando o servidor...** — Na primeira visita do dia o backend pode levar "
+    "até 30–60 segundos para inicializar. Nas próximas visitas será instantâneo.",
+    icon=None,
+)
 with st.spinner("Carregando carteira..."):
     try:
         portfolio, incomes, assets_list = load()
+        _info_cold.empty()   # remove o aviso assim que carregar
     except Exception as e:
+        _info_cold.empty()
         st.error(f"Erro ao carregar dados: {e}")
         st.stop()
 

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import time
 from typing import Optional
 
 import requests
@@ -10,18 +9,23 @@ from urllib3.util.retry import Retry
 
 API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8081/api/v1")
 
-# Timeout maior para lidar com cold-start do Railway (primeiro request pode demorar 20-25s)
-_TIMEOUT = 40
+# ── Timeout ────────────────────────────────────────────────────────────────────
+# connect: tempo para abrir conexão TCP
+# read:    tempo para receber resposta (Railway cold-start pode levar 25-30 s)
+_TIMEOUT = (6, 45)
 
-# ── Session com retry automático para 502/503/504 ──────────────────────────────
-# Tenta até 3 vezes com backoff de 3 s entre tentativas.
-# Isso cobre o cold-start do Railway que às vezes retorna 502 antes de estar pronto.
+# ── Session com retry automático ───────────────────────────────────────────────
+# Railway retorna 502 imediatamente enquanto o processo ainda está iniciando.
+# 6 tentativas com backoff 2x cobrem até ~60 s de cold-start:
+#   tentativa 1 → wait 2s → tentativa 2 → wait 4s → tentativa 3 → wait 8s →
+#   tentativa 4 → wait 16s → tentativa 5 → wait 32s → tentativa 6
+# (total de backoff acumulado ≈ 62 s)
 _retry = Retry(
-    total=3,
-    backoff_factor=3,          # esperas: 0 s, 3 s, 6 s
+    total=6,
+    backoff_factor=2,
     status_forcelist=[502, 503, 504],
     allowed_methods=["GET", "POST", "DELETE"],
-    raise_on_status=False,     # deixamos raise_for_status() tratar os erros
+    raise_on_status=False,
 )
 _adapter = HTTPAdapter(max_retries=_retry)
 _session = requests.Session()
