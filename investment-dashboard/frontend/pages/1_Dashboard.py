@@ -130,7 +130,7 @@ def _pct(val: float) -> str:
 
 # ── Carrega dados ──────────────────────────────────────────────────────────────
 
-@st.cache_data(ttl=120)
+@st.cache_data(ttl=300)
 def _load_all():
     # Dispara as 4 chamadas em paralelo — tempo efetivo = a mais lenta (não a soma)
     with ThreadPoolExecutor(max_workers=4) as ex:

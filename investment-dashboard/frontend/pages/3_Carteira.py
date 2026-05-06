@@ -115,7 +115,7 @@ _YF_QUOTE = "https://query1.finance.yahoo.com/v7/finance/quote"
 _YF_HDRS  = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 _TRADEABLE = {"stock", "fii", "etf"}
 
-@st.cache_data(ttl=120)
+@st.cache_data(ttl=300)
 def load():
     # Dispara portfolio, incomes e assets em paralelo
     with ThreadPoolExecutor(max_workers=3) as ex:

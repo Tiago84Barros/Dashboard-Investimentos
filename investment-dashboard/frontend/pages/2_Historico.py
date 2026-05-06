@@ -15,7 +15,7 @@ st.set_page_config(page_title="Histórico", page_icon="📈", layout="wide")
 st.title("📈 Histórico do Portfólio")
 
 
-@st.cache_data(ttl=120)
+@st.cache_data(ttl=300)
 def load():
     return get_snapshots(), get_incomes(), get_assets()
 

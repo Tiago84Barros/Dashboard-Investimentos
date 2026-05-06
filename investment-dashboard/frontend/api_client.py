@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from typing import Optional
 
 import requests
@@ -10,16 +11,13 @@ from urllib3.util.retry import Retry
 API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8081/api/v1")
 
 # ── Timeout ────────────────────────────────────────────────────────────────────
-# connect: tempo para abrir conexão TCP
-# read:    tempo para receber resposta (Railway cold-start pode levar 25-30 s)
+# (connect_timeout, read_timeout) — Railway cold-start pode levar 25-30 s
 _TIMEOUT = (6, 45)
 
 # ── Session com retry automático ───────────────────────────────────────────────
 # Railway retorna 502 imediatamente enquanto o processo ainda está iniciando.
-# 6 tentativas com backoff 2x cobrem até ~60 s de cold-start:
-#   tentativa 1 → wait 2s → tentativa 2 → wait 4s → tentativa 3 → wait 8s →
-#   tentativa 4 → wait 16s → tentativa 5 → wait 32s → tentativa 6
-# (total de backoff acumulado ≈ 62 s)
+# 6 tentativas com backoff 2x cobrem até ~62 s de cold-start:
+#   wait: 2s → 4s → 8s → 16s → 32s  (total acumulado ≈ 62 s)
 _retry = Retry(
     total=6,
     backoff_factor=2,
@@ -32,6 +30,22 @@ _session = requests.Session()
 _session.mount("http://",  _adapter)
 _session.mount("https://", _adapter)
 
+
+# ── Warm-up proativo ──────────────────────────────────────────────────────────
+# Assim que este módulo é importado (no início de qualquer página), dispara
+# uma requisição ao /health em background para acordar o Railway antes que o
+# usuário precise dos dados reais. Reduz o cold-start percebido.
+def _warmup() -> None:
+    try:
+        requests.get(f"{API_BASE}/health", timeout=60)
+    except Exception:
+        pass
+
+_warmup_thread = threading.Thread(target=_warmup, daemon=True)
+_warmup_thread.start()
+
+
+# ── Helpers HTTP ───────────────────────────────────────────────────────────────
 
 def _get(path: str) -> list | dict:
     resp = _session.get(f"{API_BASE}{path}", timeout=_TIMEOUT)
@@ -49,6 +63,8 @@ def _delete(path: str) -> None:
     resp = _session.delete(f"{API_BASE}{path}", timeout=_TIMEOUT)
     resp.raise_for_status()
 
+
+# ── API pública ────────────────────────────────────────────────────────────────
 
 def get_portfolio() -> list[dict]:
     return _get("/portfolio")
