@@ -11,3 +11,4 @@ class PortfolioPosition(BaseModel):
     quantity: float
     avg_price: float
     gross_cost: float
+    market_value: float = 0.0   # valor de mercado do snapshot XP (0 quando não disponível)

@@ -15,6 +15,17 @@ from api_client import API_BASE, get_assets, get_incomes, get_portfolio
 
 st.set_page_config(page_title="Carteira", page_icon="💼", layout="wide")
 
+# ── Formatação numérica brasileira ─────────────────────────────────────────────
+
+def _br(val: float, decimals: int = 2) -> str:
+    """Formata número no padrão brasileiro: 1.234,56"""
+    s = f"{val:,.{decimals}f}"          # "1,234.56"
+    return s.replace(",", "X").replace(".", ",").replace("X", ".")
+
+def _brs(val: float, decimals: int = 2) -> str:
+    """R$ 1.234,56"""
+    return f"R$ {_br(val, decimals)}"
+
 # ── CSS ────────────────────────────────────────────────────────────────────────
 st.markdown("""
 <style>
@@ -30,27 +41,28 @@ st.markdown("""
 .kpi-card:hover { border-color: rgba(99,202,183,0.45); }
 .kpi-label { font-size: 0.70rem; color: #8b9ab0; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
 .kpi-value { font-size: 1.45rem; font-weight: 700; color: #e8edf5; line-height: 1.1; }
-.kpi-sub   { font-size: 0.75rem; color: #63cab7; margin-top: 4px; }
+.kpi-sub   { font-size: 0.72rem; color: #63cab7; margin-top: 4px; }
 
 /* ── Grupo de tipo ── */
 .group-title {
     font-size: 1.0rem; font-weight: 700; color: #e8edf5;
-    margin: 24px 0 12px 0; padding: 8px 14px;
+    margin: 26px 0 12px 0; padding: 9px 16px;
     border-left: 3px solid #63cab7;
     background: rgba(99,202,183,0.06);
     border-radius: 0 8px 8px 0;
-    display: flex; align-items: center; gap: 10px;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
 }
-.group-badge {
-    font-size: 0.65rem; font-weight: 600; padding: 2px 8px;
-    border-radius: 20px; margin-left: 4px;
+.group-info {
+    font-size: 0.65rem; font-weight: 500; padding: 3px 9px;
+    border-radius: 20px; background: rgba(255,255,255,0.07); color: #8b9ab0;
+    margin-left: 4px;
 }
 
 /* ── Company cards ── */
 .company-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: 14px; margin-bottom: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+    gap: 14px; margin-bottom: 4px;
 }
 .company-card {
     background: rgba(255,255,255,0.04);
@@ -59,7 +71,7 @@ st.markdown("""
     transition: border-color .2s, transform .15s;
 }
 .company-card:hover { border-color: rgba(99,202,183,0.45); transform: translateY(-2px); }
-.company-header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+.company-header { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
 .company-logo {
     width: 40px; height: 40px; border-radius: 8px;
     object-fit: contain; background: rgba(255,255,255,0.08); padding: 3px; flex-shrink: 0;
@@ -68,17 +80,21 @@ st.markdown("""
     width: 40px; height: 40px; border-radius: 8px;
     background: rgba(99,202,183,0.2); display: flex;
     align-items: center; justify-content: center;
-    font-size: 0.9rem; font-weight: 700; color: #63cab7; flex-shrink: 0;
+    font-size: 0.88rem; font-weight: 700; color: #63cab7; flex-shrink: 0;
 }
-.company-ticker { font-size: 0.92rem; font-weight: 700; color: #e8edf5; }
-.company-name   { font-size: 0.65rem; color: #8b9ab0; line-height: 1.3; }
-.company-row    { display: flex; justify-content: space-between; margin-top: 6px; }
+/* Nome como título principal, ticker secundário */
+.company-name   { font-size: 0.82rem; font-weight: 700; color: #e8edf5; line-height: 1.25; }
+.company-ticker { font-size: 0.62rem; color: #8b9ab0; margin-top: 2px; }
+.company-row    { display: flex; justify-content: space-between; margin-top: 6px; align-items: baseline; }
 .company-key    { font-size: 0.67rem; color: #8b9ab0; }
 .company-val    { font-size: 0.78rem; font-weight: 600; color: #e8edf5; }
 .company-div    { font-size: 0.78rem; font-weight: 600; color: #63cab7; }
+.val-green      { font-size: 0.78rem; font-weight: 600; color: #63cab7; }
+.val-red        { font-size: 0.78rem; font-weight: 600; color: #ff6b6b; }
+.val-zero       { font-size: 0.78rem; font-weight: 600; color: #8b9ab0; }
 .company-type-badge {
     font-size: 0.58rem; font-weight: 600; padding: 2px 7px;
-    border-radius: 10px; margin-top: 4px; display: inline-block;
+    border-radius: 10px; margin: 6px 0 4px 0; display: inline-block;
 }
 .badge-stock   { background: rgba(99,149,202,.2);  color: #6395ca; }
 .badge-fii     { background: rgba(183,99,202,.2);  color: #b763ca; }
@@ -86,11 +102,6 @@ st.markdown("""
 .badge-rf      { background: rgba(99,202,150,.2);  color: #63ca96; }
 .badge-etf     { background: rgba(202,150,99,.2);  color: #ca9663; }
 .badge-outro   { background: rgba(139,154,176,.2); color: #8b9ab0; }
-
-.divider-line {
-    border: none; border-top: 1px solid rgba(255,255,255,0.08);
-    margin: 20px 0;
-}
 </style>
 """, unsafe_allow_html=True)
 
@@ -172,12 +183,28 @@ else:
     renda_por_ticker = {}
 
 df["renda_recebida"] = df["ticker"].map(renda_por_ticker).fillna(0.0)
-df["retorno_custo"]  = (df["renda_recebida"] / df["gross_cost"] * 100).where(df["gross_cost"] > 0, 0.0)
 
 total = df["gross_cost"].sum()
 df["peso"] = df["gross_cost"] / total * 100
 
-# ── Filtros ────────────────────────────────────────────────────────────────────
+# Valorização de mercado: (market_value - gross_cost) / gross_cost * 100
+# Disponível apenas para ativos vindos de snapshot XP
+if "market_value" not in df.columns:
+    df["market_value"] = 0.0
+df["market_value"] = pd.to_numeric(df["market_value"], errors="coerce").fillna(0.0)
+df["valorizacao_pct"] = 0.0
+mask_mv = df["market_value"] > 0
+df.loc[mask_mv, "valorizacao_pct"] = (
+    (df.loc[mask_mv, "market_value"] - df.loc[mask_mv, "gross_cost"])
+    / df.loc[mask_mv, "gross_cost"] * 100
+)
+
+# Retorno sobre custo: renda recebida / custo investido * 100
+df["retorno_custo"] = (df["renda_recebida"] / df["gross_cost"] * 100).where(
+    df["gross_cost"] > 0, 0.0
+)
+
+# ── Mapa de tipo ──────────────────────────────────────────────────────────────
 
 TIPO_LABEL_MAP = {
     "stock":      "Ações",
@@ -187,6 +214,8 @@ TIPO_LABEL_MAP = {
     "renda_fixa": "Renda Fixa",
 }
 df["tipo_label"] = df["asset_type"].map(lambda x: TIPO_LABEL_MAP.get(x, "Outros"))
+
+# ── Filtros ────────────────────────────────────────────────────────────────────
 
 col_f1, col_f2, col_f3 = st.columns([2, 2, 3])
 with col_f1:
@@ -212,31 +241,46 @@ if busca.strip():
 
 # ── KPIs em cards CSS ──────────────────────────────────────────────────────────
 
-sub_total  = df_filtered["gross_cost"].sum()
-sub_renda  = df_filtered["renda_recebida"].sum()
+sub_total   = df_filtered["gross_cost"].sum()
+sub_mercado = df_filtered["market_value"].sum()
+sub_renda   = df_filtered["renda_recebida"].sum()
 sub_retorno = (sub_renda / sub_total * 100) if sub_total > 0 else 0.0
+sub_var_pct = ((sub_mercado - sub_total) / sub_total * 100) if sub_mercado > 0 and sub_total > 0 else None
+
+# Cor e sinal da valorização total
+if sub_var_pct is None:
+    var_html = '<span style="color:#8b9ab0">— sem dados</span>'
+elif sub_var_pct >= 0:
+    var_html = f'<span style="color:#63cab7">▲ {_br(sub_var_pct)}%</span>'
+else:
+    var_html = f'<span style="color:#ff6b6b">▼ {_br(abs(sub_var_pct))}%</span>'
 
 st.markdown(f"""
 <div class="kpi-grid">
   <div class="kpi-card">
     <div class="kpi-label">Posições exibidas</div>
     <div class="kpi-value">{len(df_filtered)}</div>
-    <div class="kpi-sub">de {len(df)} no total</div>
+    <div class="kpi-sub">de {len(df)} ativos na carteira</div>
   </div>
   <div class="kpi-card">
     <div class="kpi-label">Custo filtrado</div>
-    <div class="kpi-value">R$ {sub_total:,.0f}</div>
-    <div class="kpi-sub">{sub_total/total*100:.1f}% do patrimônio total</div>
+    <div class="kpi-value">{_brs(sub_total, 0)}</div>
+    <div class="kpi-sub">{_br(sub_total/total*100, 1)}% do patrimônio total</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Valorização de mercado</div>
+    <div class="kpi-value">{_brs(sub_mercado, 0) if sub_mercado > 0 else "—"}</div>
+    <div class="kpi-sub">{var_html}</div>
   </div>
   <div class="kpi-card">
     <div class="kpi-label">Renda recebida</div>
-    <div class="kpi-value">R$ {sub_renda:,.2f}</div>
+    <div class="kpi-value">{_brs(sub_renda)}</div>
     <div class="kpi-sub">dividendos + JCP + rendimentos</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">Retorno sobre Custo</div>
-    <div class="kpi-value">{sub_retorno:.2f}%</div>
-    <div class="kpi-sub">renda recebida ÷ valor investido</div>
+    <div class="kpi-label">Retorno sobre custo</div>
+    <div class="kpi-value">{_br(sub_retorno)}%</div>
+    <div class="kpi-sub">renda ÷ valor investido</div>
   </div>
 </div>
 """, unsafe_allow_html=True)
@@ -246,13 +290,18 @@ st.markdown(f"""
 LOGO_BASE = "https://raw.githubusercontent.com/thefintz/icones-b3/main/icones/{}.png"
 
 TYPE_CONFIG = {
-    "stock":      ("📈 Ações",          "badge-stock",   "#6395ca"),
-    "fii":        ("🏢 FIIs",           "badge-fii",     "#b763ca"),
-    "etf":        ("📦 ETFs",           "badge-etf",     "#ca9663"),
-    "tesouro":    ("🏛️ Tesouro Direto", "badge-tesouro", "#ffc850"),
-    "renda_fixa": ("💳 Renda Fixa",     "badge-rf",      "#63ca96"),
+    "stock":      ("📈 Ações",           "badge-stock",   "#6395ca"),
+    "fii":        ("🏢 FIIs",            "badge-fii",     "#b763ca"),
+    "etf":        ("📦 ETFs",            "badge-etf",     "#ca9663"),
+    "tesouro":    ("🏛️ Tesouro Direto",  "badge-tesouro", "#ffc850"),
+    "renda_fixa": ("💳 Renda Fixa",      "badge-rf",      "#63ca96"),
 }
 TYPE_ORDER = ["stock", "fii", "etf", "tesouro", "renda_fixa"]
+
+BADGE_LABELS = {
+    "stock": "Ação", "fii": "FII", "etf": "ETF",
+    "tesouro": "Tesouro", "renda_fixa": "Renda Fixa",
+}
 
 def _safe(val, default=0.0) -> float:
     try:
@@ -262,58 +311,99 @@ def _safe(val, default=0.0) -> float:
         return default
 
 def _card(row: pd.Series, total_patrimonio: float) -> str:
-    ticker    = _html.escape(str(row["ticker"]))
-    name_raw  = str(row.get("asset_name") or "")
-    name      = _html.escape(name_raw[:36] + "…" if len(name_raw) > 36 else name_raw)
-    atype     = str(row.get("asset_type") or "stock")
+    ticker_raw  = str(row["ticker"])
+    ticker_esc  = _html.escape(ticker_raw)
+    name_raw    = str(row.get("asset_name") or ticker_raw)
+    # Nome truncado (máx 40 chars)
+    name_disp   = name_raw[:40] + "…" if len(name_raw) > 40 else name_raw
+    name_esc    = _html.escape(name_disp)
+    atype       = str(row.get("asset_type") or "stock")
 
     gross_cost     = _safe(row.get("gross_cost"))
+    market_value   = _safe(row.get("market_value"))
     qty            = _safe(row.get("quantity"))
     avg_price      = _safe(row.get("avg_price"))
     renda_recebida = _safe(row.get("renda_recebida"))
     retorno_custo  = _safe(row.get("retorno_custo"))
+    valorizacao    = _safe(row.get("valorizacao_pct"))
     peso           = gross_cost / total_patrimonio * 100 if total_patrimonio > 0 else 0.0
 
     _, badge_cls, _ = TYPE_CONFIG.get(atype, ("Outro", "badge-outro", "#8b9ab0"))
-    badge_label = {"stock":"Ação","fii":"FII","etf":"ETF","tesouro":"Tesouro","renda_fixa":"Renda Fixa"}.get(atype,"Outro")
+    badge_label = BADGE_LABELS.get(atype, "Outro")
 
-    tid = ticker.replace(" ", "_")
-    logo_tag = (
-        f'<img class="company-logo" src="{LOGO_BASE.format(ticker)}" '
-        f'onerror="this.style.display=\'none\';document.getElementById(\'ph_{tid}\').style.display=\'flex\';">'
-        f'<div class="company-logo-placeholder" id="ph_{tid}" style="display:none">{ticker[:2]}</div>'
-    )
+    # Para ações e FII/ETF em bolsa usa logo + fallback com iniciais do ticker
+    # Para renda fixa e tesouro usa placeholder com iniciais do tipo
+    tid = ticker_raw.replace(" ", "_")
+    if atype in ("stock", "fii", "etf"):
+        logo_tag = (
+            f'<img class="company-logo" src="{LOGO_BASE.format(ticker_esc)}" '
+            f'onerror="this.style.display=\'none\';document.getElementById(\'ph_{tid}\').style.display=\'flex\';">'
+            f'<div class="company-logo-placeholder" id="ph_{tid}" style="display:none">'
+            f'{ticker_raw[:2]}</div>'
+        )
+    else:
+        initials = {"tesouro": "TD", "renda_fixa": "RF"}.get(atype, ticker_raw[:2])
+        logo_tag = f'<div class="company-logo-placeholder">{initials}</div>'
 
-    qty_str = f"{qty:,.0f}" if qty == int(qty) else f"{qty:,.4f}"
-    avg_str = f"R$ {avg_price:,.2f}" if avg_price > 0 else "—"
+    qty_str  = f"{_br(qty, 0)}" if qty >= 1 and qty == int(qty) else f"{_br(qty, 4)}"
+    avg_str  = _brs(avg_price) if avg_price > 0 else "—"
+
+    # Valorização: verde/vermelho/cinza
+    if market_value > 0:
+        if valorizacao > 0.01:
+            var_cls  = "val-green"
+            var_str  = f"▲ {_br(valorizacao)}%"
+        elif valorizacao < -0.01:
+            var_cls  = "val-red"
+            var_str  = f"▼ {_br(abs(valorizacao))}%"
+        else:
+            var_cls  = "val-zero"
+            var_str  = f"{_br(valorizacao)}%"
+        mktval_str = _brs(market_value, 0)
+    else:
+        var_cls    = "val-zero"
+        var_str    = "— sem dados"
+        mktval_str = "—"
+
+    # Retorno sobre custo: verde/vermelho
+    if retorno_custo > 0.001:
+        roc_cls = "val-green"
+    elif retorno_custo < -0.001:
+        roc_cls = "val-red"
+    else:
+        roc_cls = "val-zero"
 
     return (
         f'<div class="company-card">'
         f'<div class="company-header">{logo_tag}'
-        f'<div><div class="company-ticker">{ticker}</div>'
-        f'<div class="company-name">{name}</div></div></div>'
+        f'<div>'
+        f'<div class="company-name">{name_esc}</div>'
+        f'<div class="company-ticker">{ticker_esc}</div>'
+        f'</div></div>'
         f'<span class="company-type-badge {badge_cls}">{badge_label}</span>'
         f'<div class="company-row"><span class="company-key">Peso na carteira</span>'
-        f'<span class="company-val">{peso:.2f}%</span></div>'
+        f'<span class="company-val">{_br(peso)}%</span></div>'
         f'<div class="company-row"><span class="company-key">Quantidade</span>'
         f'<span class="company-val">{qty_str}</span></div>'
         f'<div class="company-row"><span class="company-key">Preço médio</span>'
         f'<span class="company-val">{avg_str}</span></div>'
-        f'<div class="company-row"><span class="company-key">Custo total</span>'
-        f'<span class="company-val">R$ {gross_cost:,.0f}</span></div>'
+        f'<div class="company-row"><span class="company-key">Custo investido</span>'
+        f'<span class="company-val">{_brs(gross_cost, 0)}</span></div>'
+        f'<div class="company-row"><span class="company-key">Valor de mercado</span>'
+        f'<span class="{var_cls}">{mktval_str}</span></div>'
+        f'<div class="company-row"><span class="company-key">Variação</span>'
+        f'<span class="{var_cls}">{var_str}</span></div>'
         f'<div class="company-row"><span class="company-key">Renda recebida</span>'
-        f'<span class="company-div">R$ {renda_recebida:,.2f}</span></div>'
+        f'<span class="company-div">{_brs(renda_recebida)}</span></div>'
         f'<div class="company-row"><span class="company-key">Retorno sobre custo</span>'
-        f'<span class="company-div">{retorno_custo:.2f}%</span></div>'
+        f'<span class="{roc_cls}">{_br(retorno_custo)}%</span></div>'
         f'</div>'
     )
 
 html_parts: list[str] = []
 
-# Tipos com dados no filtro atual, na ordem definida
 tipos_presentes = df_filtered["asset_type"].unique().tolist()
 ordem = [t for t in TYPE_ORDER if t in tipos_presentes]
-# Tipos extras não listados acima (segurança)
 ordem += [t for t in tipos_presentes if t not in TYPE_ORDER]
 
 for atype in ordem:
@@ -322,14 +412,15 @@ for atype in ordem:
         continue
 
     label, _, color = TYPE_CONFIG.get(atype, (atype.upper(), "badge-outro", "#8b9ab0"))
-    grupo_total  = grupo["gross_cost"].sum()
-    grupo_peso   = grupo_total / total * 100
+    grupo_total = grupo["gross_cost"].sum()
+    grupo_peso  = grupo_total / total * 100
+    n = len(grupo)
 
     html_parts.append(
         f'<div class="group-title" style="border-left-color:{color}">'
         f'{label}'
-        f'<span class="group-badge" style="background:rgba(255,255,255,0.07);color:#8b9ab0">'
-        f'{len(grupo)} ativo{"s" if len(grupo)>1 else ""} · R$ {grupo_total:,.0f} · {grupo_peso:.1f}% da carteira'
+        f'<span class="group-info">'
+        f'{n} ativo{"s" if n > 1 else ""} &nbsp;·&nbsp; {_brs(grupo_total, 0)} &nbsp;·&nbsp; {_br(grupo_peso, 1)}% da carteira'
         f'</span></div>'
     )
     html_parts.append('<div class="company-grid">')
@@ -338,7 +429,7 @@ for atype in ordem:
             html_parts.append(_card(row, total))
         except Exception as e:
             html_parts.append(
-                f'<div class="company-card"><div class="company-ticker">'
+                f'<div class="company-card"><div class="company-name">'
                 f'{_html.escape(str(row.get("ticker","?")))}</div>'
                 f'<div class="company-key" style="color:#ff6b6b">Erro: {_html.escape(str(e))}</div></div>'
             )
@@ -348,11 +439,16 @@ st.markdown("".join(html_parts), unsafe_allow_html=True)
 
 # ── Gráfico de barras horizontais ──────────────────────────────────────────────
 
-st.markdown("<hr class='divider-line'>", unsafe_allow_html=True)
+st.divider()
 st.subheader("Peso por Ativo — Top 20")
 
-top20 = df_filtered.nlargest(20, "gross_cost")
+top20 = df_filtered.nlargest(20, "gross_cost").copy()
 top20["tipo_label"] = top20["asset_type"].map(lambda x: TIPO_LABEL_MAP.get(x, "Outros"))
+# Nome exibido no eixo: asset_name se disponível, caso contrário ticker
+top20["label_eixo"] = top20.apply(
+    lambda r: (r["asset_name"][:30] if r["asset_name"] and r["asset_name"] != r["ticker"] else r["ticker"]),
+    axis=1
+)
 
 TIPO_COLORS_CHART = {
     "Ações":          "#6395ca",
@@ -365,16 +461,24 @@ TIPO_COLORS_CHART = {
 
 fig = px.bar(
     top20.sort_values("gross_cost", ascending=True),
-    x="gross_cost", y="ticker", orientation="h",
+    x="gross_cost", y="label_eixo", orientation="h",
     color="tipo_label",
-    labels={"gross_cost": "Custo Total (R$)", "ticker": "Ativo", "tipo_label": "Tipo"},
+    labels={"gross_cost": "Custo Total (R$)", "label_eixo": "Ativo", "tipo_label": "Tipo"},
     color_discrete_map=TIPO_COLORS_CHART,
     text_auto=".2s",
 )
 fig.update_layout(
-    showlegend=True, margin=dict(t=10), height=520,
-    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-    legend=dict(orientation="h", y=1.04),
+    showlegend=True,
+    margin=dict(t=20, b=120),   # espaço abaixo para a legenda
+    height=560,
+    paper_bgcolor="rgba(0,0,0,0)",
+    plot_bgcolor="rgba(0,0,0,0)",
+    legend=dict(
+        orientation="h",
+        y=-0.22,           # legenda abaixo do gráfico
+        x=0,
+        title_text="",
+    ),
     xaxis=dict(tickprefix="R$ "),
 )
 st.plotly_chart(fig, use_container_width=True)

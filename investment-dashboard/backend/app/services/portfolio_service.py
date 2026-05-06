@@ -166,15 +166,16 @@ def _build_from_xp_snapshot(db: Session, report_date) -> list[dict]:
         sector    = get_sector(base, item["asset_type"])
 
         result.append({
-            "ticker":     base,
-            "asset_name": item["asset_name"],
-            "asset_type": item["asset_type"],
-            "sector":     sector,
-            "currency":   item["currency"],
-            "country":    item["country"],
-            "quantity":   float(round(quantity,   2)),
-            "avg_price":  float(round(avg_price,  4)),
-            "gross_cost": float(round(gross_cost, 2)),
+            "ticker":       base,
+            "asset_name":   item["asset_name"],
+            "asset_type":   item["asset_type"],
+            "sector":       sector,
+            "currency":     item["currency"],
+            "country":      item["country"],
+            "quantity":     float(round(quantity,               2)),
+            "avg_price":    float(round(avg_price,              4)),
+            "gross_cost":   float(round(gross_cost,             2)),
+            "market_value": float(round(item["market_value"],   2)),
         })
 
     result.sort(key=lambda x: -x["gross_cost"])
@@ -263,9 +264,10 @@ def _build_from_transactions(db: Session) -> list[dict]:
             "sector":     sector,
             "currency":   item["currency"],
             "country":    item["country"],
-            "quantity":   float(round(quantity,   2)),
-            "avg_price":  float(round(avg_price,  4)),
-            "gross_cost": float(round(gross_cost, 2)),
+            "quantity":     float(round(quantity,   2)),
+            "avg_price":    float(round(avg_price,  4)),
+            "gross_cost":   float(round(gross_cost, 2)),
+            "market_value": 0.0,  # não disponível via transações
         })
 
     result.sort(key=lambda x: -x["gross_cost"])
