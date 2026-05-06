@@ -29,6 +29,10 @@ def get_portfolio() -> list[dict]:
     return _get("/portfolio")
 
 
+def get_snapshots() -> list[dict]:
+    return _get("/portfolio/snapshots")
+
+
 def get_institutions() -> list[dict]:
     return _get("/institutions")
 

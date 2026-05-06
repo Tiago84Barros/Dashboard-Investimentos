@@ -1,5 +1,5 @@
 """
-Análise histórica: evolução do patrimônio e dos proventos recebidos.
+Análise histórica: evolução do patrimônio por snapshots XP + proventos.
 """
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from api_client import get_assets, get_incomes, get_transactions
+from api_client import get_assets, get_incomes, get_snapshots
 
 st.set_page_config(page_title="Histórico", page_icon="📈", layout="wide")
 
@@ -17,63 +17,113 @@ st.title("📈 Histórico do Portfólio")
 
 @st.cache_data(ttl=120)
 def load():
-    return get_transactions(), get_incomes()
+    return get_snapshots(), get_incomes(), get_assets()
 
 
 with st.spinner("Carregando histórico..."):
     try:
-        transactions, incomes = load()
+        snapshots, incomes, assets = load()
     except Exception as e:
         st.error(f"Erro ao carregar dados: {e}")
         st.stop()
 
-df_tx = pd.DataFrame(transactions) if transactions else pd.DataFrame()
-df_inc = pd.DataFrame(incomes) if incomes else pd.DataFrame()
+df_snap = pd.DataFrame(snapshots) if snapshots else pd.DataFrame()
+df_inc  = pd.DataFrame(incomes)   if incomes   else pd.DataFrame()
 
-if df_tx.empty and df_inc.empty:
+if df_snap.empty and df_inc.empty:
     st.warning("Nenhum dado encontrado. Importe seus dados na página **Importações**.")
     st.stop()
 
-# ── Evolução do Patrimônio Investido ──────────────────────────────────────────
+# ── Evolução do Patrimônio (snapshots XP) ─────────────────────────────────────
 
-st.subheader("Evolução do Patrimônio Investido")
+if not df_snap.empty:
+    st.subheader("Evolução do Patrimônio")
 
-if not df_tx.empty:
-    df_tx["date"] = pd.to_datetime(df_tx["date"])
+    df_snap["report_date"] = pd.to_datetime(df_snap["report_date"])
+    df_snap = df_snap.sort_values("report_date")
 
-    # Calcula fluxo líquido: compra = +total, venda = -total
-    df_flow = df_tx[df_tx["type"].isin(["buy", "sell"])].copy()
-    df_flow["fluxo"] = df_flow.apply(
-        lambda r: r["total"] if r["type"] == "buy" else -r["total"], axis=1
+    # Gráfico de área: investido vs. valor de mercado
+    fig_pat = go.Figure()
+    fig_pat.add_trace(go.Scatter(
+        x=df_snap["report_date"], y=df_snap["total_market"],
+        name="Valor de Mercado", fill="tozeroy",
+        line=dict(color="#63cab7", width=2),
+        fillcolor="rgba(99,202,183,0.15)",
+    ))
+    fig_pat.add_trace(go.Scatter(
+        x=df_snap["report_date"], y=df_snap["total_invested"],
+        name="Valor Investido", fill="tozeroy",
+        line=dict(color="#6395ca", width=2, dash="dot"),
+        fillcolor="rgba(99,149,202,0.10)",
+    ))
+    fig_pat.update_layout(
+        hovermode="x unified",
+        margin=dict(t=10, b=10),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        yaxis=dict(tickprefix="R$ ", tickformat=",.0f"),
+        legend=dict(orientation="h", y=1.05),
     )
-    df_flow = df_flow.sort_values("date")
-    df_flow["patrimonio_acumulado"] = df_flow["fluxo"].cumsum()
-
-    fig_pat = px.area(
-        df_flow, x="date", y="patrimonio_acumulado",
-        labels={"date": "Data", "patrimonio_acumulado": "Patrimônio Líquido (R$)"},
-        color_discrete_sequence=["#2563EB"],
-    )
-    fig_pat.update_layout(hovermode="x unified", margin=dict(t=10))
     st.plotly_chart(fig_pat, use_container_width=True)
 
-    # Resumo por ano
-    df_flow["ano"] = df_flow["date"].dt.year
-    por_ano = df_flow.groupby("ano").agg(
-        compras=("fluxo", lambda x: x[x > 0].sum()),
-        vendas=("fluxo", lambda x: (-x[x < 0]).sum()),
-    ).reset_index()
+    # ── Composição por tipo de ativo ao longo do tempo ─────────────────────────
+    st.markdown("**Composição por Tipo de Ativo**")
 
-    st.markdown("**Compras e Vendas por Ano**")
-    fig_ano = go.Figure()
-    fig_ano.add_bar(x=por_ano["ano"], y=por_ano["compras"], name="Compras", marker_color="#10B981")
-    fig_ano.add_bar(x=por_ano["ano"], y=por_ano["vendas"], name="Vendas", marker_color="#EF4444")
-    fig_ano.update_layout(barmode="group", xaxis_title="Ano", yaxis_title="R$", margin=dict(t=10))
-    st.plotly_chart(fig_ano, use_container_width=True)
+    TIPO_LABELS = {
+        "stock":      "Ações",
+        "fii":        "FII",
+        "etf":        "ETF",
+        "tesouro":    "Tesouro Direto",
+        "renda_fixa": "Renda Fixa",
+    }
+    TIPO_COLORS = {
+        "Ações":        "#6395ca",
+        "FII":          "#b763ca",
+        "ETF":          "#ca9663",
+        "Tesouro Direto": "#ffc850",
+        "Renda Fixa":   "#63ca96",
+    }
+
+    # Explode a coluna by_type em linhas
+    rows_tipo = []
+    for _, row in df_snap.iterrows():
+        for atype, vals in (row.get("by_type") or {}).items():
+            rows_tipo.append({
+                "data":  row["report_date"],
+                "tipo":  TIPO_LABELS.get(atype, atype),
+                "valor": float(vals.get("market") or vals.get("invested") or 0),
+            })
+
+    if rows_tipo:
+        df_tipo = pd.DataFrame(rows_tipo)
+        fig_comp = px.bar(
+            df_tipo, x="data", y="valor", color="tipo",
+            labels={"data": "Data", "valor": "R$", "tipo": "Tipo"},
+            color_discrete_map=TIPO_COLORS,
+            barmode="stack",
+        )
+        fig_comp.update_layout(
+            margin=dict(t=10, b=10),
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            yaxis=dict(tickprefix="R$ ", tickformat=",.0f"),
+            legend=dict(orientation="h", y=1.05),
+        )
+        st.plotly_chart(fig_comp, use_container_width=True)
+
+    # ── Tabela resumo de snapshots ─────────────────────────────────────────────
+    with st.expander("Ver tabela de snapshots"):
+        df_show = df_snap[["report_date", "total_invested", "total_market"]].copy()
+        df_show["report_date"]   = df_show["report_date"].dt.strftime("%d/%m/%Y")
+        df_show["total_invested"] = df_show["total_invested"].map("R$ {:,.2f}".format)
+        df_show["total_market"]   = df_show["total_market"].map("R$ {:,.2f}".format)
+        df_show.columns = ["Data do Relatório", "Valor Investido", "Valor de Mercado"]
+        st.dataframe(df_show, use_container_width=True, hide_index=True)
+
+    st.divider()
+
 else:
-    st.info("Nenhuma transação encontrada.")
-
-st.divider()
+    st.info("Nenhum snapshot encontrado. Importe um Relatório Consolidado XP na página **Importações**.")
 
 # ── Renda de Proventos ────────────────────────────────────────────────────────
 
@@ -81,27 +131,29 @@ st.subheader("Renda de Proventos (Dividendos / JCP / Rendimentos)")
 
 if not df_inc.empty:
     df_inc["date"] = pd.to_datetime(df_inc["date"])
-    df_inc["mes"] = df_inc["date"].dt.to_period("M").dt.to_timestamp()
-    df_inc["ano"] = df_inc["date"].dt.year
+    df_inc["mes"]  = df_inc["date"].dt.to_period("M").dt.to_timestamp()
+    df_inc["ano"]  = df_inc["date"].dt.year
 
     # Renda mensal
-    monthly = df_inc.groupby("mes")["amount"].sum().reset_index()
-    monthly = monthly.sort_values("mes")
+    monthly = df_inc.groupby("mes")["amount"].sum().reset_index().sort_values("mes")
 
     st.markdown("**Renda Mensal**")
     fig_mensal = px.bar(
         monthly, x="mes", y="amount",
         labels={"mes": "Mês", "amount": "R$"},
-        color_discrete_sequence=["#F59E0B"],
+        color_discrete_sequence=["#ffc850"],
         text_auto=".2f",
     )
-    fig_mensal.update_layout(margin=dict(t=10))
+    fig_mensal.update_layout(
+        margin=dict(t=10),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+    )
     st.plotly_chart(fig_mensal, use_container_width=True)
 
     col1, col2 = st.columns(2)
 
     with col1:
-        # Renda por ano
         anual = df_inc.groupby("ano")["amount"].sum().reset_index()
         st.markdown("**Renda Anual**")
         fig_anual = px.bar(
@@ -110,11 +162,10 @@ if not df_inc.empty:
             color_discrete_sequence=["#8B5CF6"],
             text_auto=".2f",
         )
-        fig_anual.update_layout(margin=dict(t=10))
+        fig_anual.update_layout(margin=dict(t=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
         st.plotly_chart(fig_anual, use_container_width=True)
 
     with col2:
-        # Renda por tipo de provento
         por_tipo = df_inc.groupby("type")["amount"].sum().reset_index()
         tipo_labels = {"dividend": "Dividendo", "jcp": "JCP", "rendimento": "Rendimento"}
         por_tipo["type"] = por_tipo["type"].map(lambda x: tipo_labels.get(x, x))
@@ -123,25 +174,27 @@ if not df_inc.empty:
             por_tipo, values="amount", names="type", hole=0.45,
             color_discrete_sequence=px.colors.qualitative.Set2,
         )
-        fig_tipo.update_layout(margin=dict(t=10))
+        fig_tipo.update_layout(margin=dict(t=10), paper_bgcolor="rgba(0,0,0,0)")
         st.plotly_chart(fig_tipo, use_container_width=True)
 
-    # Renda acumulada no tempo
+    # Renda acumulada
     st.markdown("**Renda Acumulada**")
     df_inc_sorted = df_inc.sort_values("date")
     df_inc_sorted["renda_acumulada"] = df_inc_sorted["amount"].cumsum()
     fig_cum = px.area(
         df_inc_sorted, x="date", y="renda_acumulada",
         labels={"date": "Data", "renda_acumulada": "Renda Acumulada (R$)"},
-        color_discrete_sequence=["#F59E0B"],
+        color_discrete_sequence=["#ffc850"],
     )
-    fig_cum.update_layout(hovermode="x unified", margin=dict(t=10))
+    fig_cum.update_layout(
+        hovermode="x unified", margin=dict(t=10),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+    )
     st.plotly_chart(fig_cum, use_container_width=True)
 
     # Top pagadores
     st.markdown("**Top Pagadores de Proventos**")
     try:
-        assets = get_assets()
         asset_map = {a["id"]: a["ticker"] for a in assets}
         df_inc["ticker"] = df_inc["asset_id"].map(asset_map).fillna("?")
     except Exception:
@@ -155,8 +208,11 @@ if not df_inc.empty:
         color_discrete_sequence=["#10B981"],
         text_auto=".2f",
     )
-    fig_top.update_layout(yaxis=dict(autorange="reversed"), margin=dict(t=10))
+    fig_top.update_layout(
+        yaxis=dict(autorange="reversed"), margin=dict(t=10),
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+    )
     st.plotly_chart(fig_top, use_container_width=True)
 
 else:
-    st.info("Nenhum provento encontrado. Importe o arquivo de Movimentação da B3.")
+    st.info("Nenhum provento registrado. Importe o arquivo de Movimentação da B3 para ver o histórico de dividendos.")
