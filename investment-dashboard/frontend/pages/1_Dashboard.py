@@ -415,8 +415,8 @@ df_outros  = df[df["asset_type"] != "tesouro"].copy()
 
 if not df_tesouro.empty:
     tesouro_row = pd.Series({
-        "ticker":      "TESOURO DIRETO",
-        "asset_name":  f"{len(df_tesouro)} títulos consolidados",
+        "ticker":      "TESOURO",
+        "asset_name":  f"Tesouro Direto — {len(df_tesouro)} títulos",
         "asset_type":  "tesouro",
         "sector":      "Tesouro Direto",
         "tipo_label":  "Tesouro Direto",
