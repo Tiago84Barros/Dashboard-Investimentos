@@ -1,30 +1,48 @@
 from __future__ import annotations
 
 import os
+import time
 from typing import Optional
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8081/api/v1")
 
 # Timeout maior para lidar com cold-start do Railway (primeiro request pode demorar 20-25s)
-_TIMEOUT = 35
+_TIMEOUT = 40
+
+# ── Session com retry automático para 502/503/504 ──────────────────────────────
+# Tenta até 3 vezes com backoff de 3 s entre tentativas.
+# Isso cobre o cold-start do Railway que às vezes retorna 502 antes de estar pronto.
+_retry = Retry(
+    total=3,
+    backoff_factor=3,          # esperas: 0 s, 3 s, 6 s
+    status_forcelist=[502, 503, 504],
+    allowed_methods=["GET", "POST", "DELETE"],
+    raise_on_status=False,     # deixamos raise_for_status() tratar os erros
+)
+_adapter = HTTPAdapter(max_retries=_retry)
+_session = requests.Session()
+_session.mount("http://",  _adapter)
+_session.mount("https://", _adapter)
 
 
 def _get(path: str) -> list | dict:
-    resp = requests.get(f"{API_BASE}{path}", timeout=_TIMEOUT)
+    resp = _session.get(f"{API_BASE}{path}", timeout=_TIMEOUT)
     resp.raise_for_status()
     return resp.json()
 
 
 def _post(path: str, payload: dict) -> dict:
-    resp = requests.post(f"{API_BASE}{path}", json=payload, timeout=_TIMEOUT)
+    resp = _session.post(f"{API_BASE}{path}", json=payload, timeout=_TIMEOUT)
     resp.raise_for_status()
     return resp.json()
 
 
 def _delete(path: str) -> None:
-    resp = requests.delete(f"{API_BASE}{path}", timeout=_TIMEOUT)
+    resp = _session.delete(f"{API_BASE}{path}", timeout=_TIMEOUT)
     resp.raise_for_status()
 
 
