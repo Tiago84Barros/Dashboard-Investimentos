@@ -1,7 +1,7 @@
 """
 1_Dashboard.py — Central de Comando
-Visão executiva: KPIs, estado da carteira, evolução patrimonial, radar de risco,
-ações sugeridas, fluxo de renda e cenário macroeconômico.
+Visão executiva: KPIs, estado da carteira, desempenho vs indicadores,
+radar de risco, ações sugeridas e cenário macroeconômico.
 """
 from __future__ import annotations
 
@@ -172,6 +172,112 @@ def _load_prices(tickers: tuple) -> dict:
         return result
     except Exception:
         return {}
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _load_index_series(dates_iso: tuple) -> dict:
+    """
+    Carrega séries históricas dos índices alinhadas às datas dos snapshots.
+    Retorna {nome: [valores_brutos_por_data]} — normalização feita no plot.
+    """
+    if not dates_iso or len(dates_iso) < 2:
+        return {}
+
+    start_str = str(dates_iso[0])[:10]   # "YYYY-MM-DD"
+    start_ts  = pd.Timestamp(start_str)
+
+    def _align(s: pd.Series, dates) -> list:
+        out = []
+        for d in dates:
+            ts  = pd.Timestamp(str(d)[:10])
+            idx = s.index[s.index <= ts]
+            out.append(float(s.loc[idx[-1]]) if len(idx) > 0 else None)
+        return out
+
+    result: dict = {}
+
+    # ── yfinance: IBOV, IFIX, S&P 500, Nasdaq ────────────────────────────────
+    yf_map = {"IBOV": "^BVSP", "IFIX": "IFIX.SA", "S&P 500": "^GSPC", "Nasdaq": "^IXIC"}
+    try:
+        import yfinance as yf
+        for name, sym in yf_map.items():
+            try:
+                df_yf = yf.download(sym, start=start_str, interval="1d",
+                                    auto_adjust=True, progress=False)
+                if df_yf.empty:
+                    continue
+                close = df_yf["Close"]
+                if isinstance(close, pd.DataFrame):
+                    close = close.iloc[:, 0]
+                close = close.dropna()
+                if len(close) >= 1:
+                    result[name] = _align(close, dates_iso)
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    # ── BCB: CDI (4391) e IPCA (433) ─────────────────────────────────────────
+    start_bcb = start_ts.strftime("%d/%m/%Y")
+    end_bcb   = pd.Timestamp.now().strftime("%d/%m/%Y")
+
+    # CDI: 4391 · IPCA: 433 · SELIC acumulada ao mês: 4189
+    for name, serie in [("CDI", "4391"), ("IPCA", "433"), ("SELIC", "4189")]:
+        try:
+            url = (
+                f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{serie}/dados"
+                f"?formato=json&dataInicial={start_bcb}&dataFinal={end_bcb}"
+            )
+            r = requests.get(url, timeout=10)
+            r.raise_for_status()
+            raw = r.json()
+            if not raw:
+                continue
+            dates_bcb = pd.to_datetime([x["data"] for x in raw], dayfirst=True)
+            vals_bcb  = [float(x["valor"].replace(",", ".")) / 100 for x in raw]
+            s_rate = pd.Series(vals_bcb, index=dates_bcb).sort_index()
+            # Compounding a partir de base 100 em start_ts
+            cum = [100.0]
+            for v in s_rate.values:
+                cum.append(cum[-1] * (1 + v))
+            s_cum    = pd.Series(cum[1:], index=s_rate.index)
+            s_anchor = pd.Series([100.0], index=[start_ts])
+            s_full   = pd.concat([s_anchor, s_cum]).sort_index()
+            result[name] = _align(s_full, dates_iso)
+        except Exception:
+            pass
+
+    return result
+
+
+def _normalize100(vals: list) -> list:
+    """Normaliza lista para base 100 no primeiro valor não-None/não-zero."""
+    base = next((v for v in vals if v and v > 0), None)
+    if base is None:
+        return vals
+    return [round(v / base * 100, 2) if v is not None else None for v in vals]
+
+
+def _segment_vals(df_s: pd.DataFrame, segment: str) -> list:
+    """Extrai valores de mercado do segmento escolhido a partir dos snapshots."""
+    out = []
+    for _, row in df_s.iterrows():
+        by_type = row.get("by_type") or {}
+        if segment == "Total":
+            v = float(row.get("total_market") or 0)
+        elif segment == "Ações":
+            v = float((by_type.get("stock") or {}).get("market") or 0)
+        elif segment == "FIIs":
+            v = float((by_type.get("fii") or {}).get("market") or 0)
+        elif segment == "ETFs":
+            v = float((by_type.get("etf") or {}).get("market") or 0)
+        elif segment == "Renda Fixa + TD":
+            v  = float((by_type.get("renda_fixa") or {}).get("market") or 0)
+            v += float((by_type.get("tesouro")    or {}).get("market") or 0)
+        else:
+            v = 0.0
+        out.append(v)
+    return out
+
 
 st.title("📊 Central de Comando")
 
@@ -408,49 +514,92 @@ with col_left:
     </div>
     """, unsafe_allow_html=True)
 
-# ── RIGHT: Evolução Patrimonial ───────────────────────────────────────────────
+# ── RIGHT: Desempenho vs Indicadores ─────────────────────────────────────────
 
 with col_right:
-    st.markdown("**📈 Evolução Patrimonial**")
-    if not snapshots:
-        st.info("Nenhum snapshot histórico disponível. Os dados de evolução patrimonial serão exibidos à medida que os registros forem acumulados.")
+    st.markdown("**📈 Desempenho vs Indicadores**")
+    if not snapshots or len(snapshots) < 2:
+        st.info("Dados insuficientes para comparação. Importe mais relatórios para ver a evolução histórica.")
     else:
         df_snap = pd.DataFrame(snapshots)
         df_snap["report_date"] = pd.to_datetime(df_snap["report_date"], errors="coerce")
         df_snap = df_snap.dropna(subset=["report_date"]).sort_values("report_date")
         df_snap["total_market"]   = pd.to_numeric(df_snap.get("total_market",   0), errors="coerce").fillna(0.0)
         df_snap["total_invested"] = pd.to_numeric(df_snap.get("total_invested", 0), errors="coerce").fillna(0.0)
-        # Escolhe coluna de exibição
-        df_snap["plot_val"] = df_snap.apply(
-            lambda r: r["total_market"] if r["total_market"] > 0.1 * r["total_invested"]
-            else r["total_invested"], axis=1
-        )
 
-        if len(df_snap) == 1:
-            st.info(f"Apenas 1 snapshot disponível ({df_snap.iloc[0]['report_date'].strftime('%d/%m/%Y')}). "
-                    "O gráfico de evolução será exibido quando houver mais registros.")
-        else:
-            fig_evol = go.Figure()
-            fig_evol.add_trace(go.Scatter(
-                x=df_snap["report_date"],
-                y=df_snap["plot_val"],
-                mode="lines",
-                line=dict(color="#63cab7", width=2.5),
-                fill="tozeroy",
-                fillcolor="rgba(99,202,183,0.12)",
-                hovertemplate="%{x|%d/%m/%Y}<br>R$ %{y:,.0f}<extra></extra>",
-            ))
-            fig_evol.update_layout(
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                margin=dict(t=10, b=10, l=0, r=0),
-                xaxis=dict(showgrid=False, color="#8b9ab0", tickformat="%b/%y"),
-                yaxis=dict(showgrid=True, gridcolor="rgba(255,255,255,0.05)", color="#8b9ab0",
-                           tickprefix="R$ ", tickformat=",.0f"),
-                showlegend=False,
-                height=300,
+        dates_iso = tuple(df_snap["report_date"].dt.strftime("%Y-%m-%d").tolist())
+        dates_ts  = list(df_snap["report_date"])
+
+        # Controles: segmento + índices
+        _c1, _c2 = st.columns([4, 6])
+        with _c1:
+            segment = st.selectbox(
+                "Segmento",
+                ["Total", "Ações", "FIIs", "ETFs", "Renda Fixa + TD"],
+                key="dash_seg",
+                label_visibility="collapsed",
             )
-            st.plotly_chart(fig_evol, use_container_width=True)
+        with _c2:
+            indices_sel = st.multiselect(
+                "Indicadores",
+                ["IBOV", "CDI", "IFIX", "IPCA", "S&P 500"],
+                default=["IBOV", "CDI"],
+                max_selections=2,
+                key="dash_idx",
+                label_visibility="collapsed",
+                placeholder="Escolha até 2 indicadores",
+            )
+
+        # Carrega séries dos índices (cacheado 1h)
+        idx_data = _load_index_series(dates_iso)
+
+        # Série normalizada do portfólio
+        port_raw  = _segment_vals(df_snap, segment)
+        port_norm = _normalize100(port_raw)
+
+        # Gráfico de comparação
+        idx_colors = ["#ffc850", "#6395ca", "#b763ca"]
+        fig_cmp = go.Figure()
+
+        fig_cmp.add_trace(go.Scatter(
+            x=dates_ts,
+            y=port_norm,
+            name=f"Portfólio — {segment}",
+            mode="lines+markers",
+            line=dict(color="#63cab7", width=2.5),
+            marker=dict(size=5, color="#63cab7"),
+            hovertemplate="%{x|%d/%m/%Y}<br>%{y:.1f}<extra>Portfólio</extra>",
+        ))
+
+        for i, idx_name in enumerate(indices_sel):
+            if idx_name in idx_data:
+                norm = _normalize100(idx_data[idx_name])
+                fig_cmp.add_trace(go.Scatter(
+                    x=dates_ts,
+                    y=norm,
+                    name=idx_name,
+                    mode="lines",
+                    line=dict(color=idx_colors[i % len(idx_colors)], width=1.8, dash="dot"),
+                    hovertemplate="%{x|%d/%m/%Y}<br>%{y:.1f}<extra>" + idx_name + "</extra>",
+                ))
+
+        fig_cmp.update_layout(
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            margin=dict(t=10, b=10, l=0, r=0),
+            xaxis=dict(showgrid=False, color="#8b9ab0", tickformat="%b/%y"),
+            yaxis=dict(
+                showgrid=True,
+                gridcolor="rgba(255,255,255,0.05)",
+                color="#8b9ab0",
+                tickformat=".0f",
+            ),
+            legend=dict(orientation="h", y=1.12, font=dict(size=9)),
+            height=310,
+            hovermode="x unified",
+        )
+        st.plotly_chart(fig_cmp, use_container_width=True)
+        st.caption("Base 100 = 1º snapshot. Fontes: Yahoo Finance, BCB.")
 
 st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
 
@@ -614,75 +763,7 @@ with col_actions:
 st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
 
 # ──────────────────────────────────────────────────────────────────────────────
-# SECTION 4 — Fluxo de Renda
-# ──────────────────────────────────────────────────────────────────────────────
-
-st.markdown("### 💰 Fluxo de Renda")
-
-ano_atual = datetime.now().year
-
-if df_inc.empty or renda_total == 0:
-    st.info("Nenhum provento registrado ainda. Os dados de renda serão exibidos após o registro de dividendos, JCP ou rendimentos.")
-else:
-    df_inc_copy = df_inc.copy()
-    df_inc_copy["date"] = pd.to_datetime(df_inc_copy["date"], errors="coerce")
-    df_inc_copy = df_inc_copy.dropna(subset=["date"])
-    df_inc_copy["month"] = df_inc_copy["date"].dt.to_period("M")
-    monthly = df_inc_copy.groupby("month")["amount"].sum().reset_index()
-    monthly["month_str"] = monthly["month"].astype(str)
-    monthly["month_dt"]  = pd.to_datetime(monthly["month_str"])
-    monthly = monthly.sort_values("month_dt")
-
-    fig_income = go.Figure()
-    fig_income.add_trace(go.Bar(
-        x=monthly["month_dt"],
-        y=monthly["amount"],
-        marker_color="#ffc850",
-        hovertemplate="%{x|%b/%Y}<br>R$ %{y:,.2f}<extra></extra>",
-    ))
-    fig_income.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(t=10, b=10, l=0, r=0),
-        xaxis=dict(showgrid=False, color="#8b9ab0", tickformat="%b/%y"),
-        yaxis=dict(showgrid=True, gridcolor="rgba(255,255,255,0.05)", color="#8b9ab0",
-                   tickprefix="R$ ", tickformat=",.0f"),
-        showlegend=False,
-        height=260,
-    )
-    st.plotly_chart(fig_income, use_container_width=True)
-
-    # Stat cards abaixo do gráfico
-    renda_ano_atual = float(
-        df_inc_copy[df_inc_copy["date"].dt.year == ano_atual]["amount"].sum()
-    )
-    # Média mensal (últimos 12 meses)
-    cutoff_12m = pd.Timestamp.now() - pd.DateOffset(months=12)
-    monthly_last12 = monthly[monthly["month_dt"] >= cutoff_12m]["amount"]
-    media_mensal  = float(monthly_last12.mean()) if not monthly_last12.empty else 0.0
-    projecao_12m  = media_mensal * 12
-
-    st.markdown(f"""
-    <div class="income-grid">
-      <div class="income-card">
-        <div class="income-label">Renda Anual {ano_atual}</div>
-        <div class="income-value">{_brs(renda_ano_atual)}</div>
-      </div>
-      <div class="income-card">
-        <div class="income-label">Média Mensal (12m)</div>
-        <div class="income-value">{_brs(media_mensal)}</div>
-      </div>
-      <div class="income-card">
-        <div class="income-label">Projeção Próximos 12m</div>
-        <div class="income-value">{_brs(projecao_12m)}</div>
-      </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
-
-# ──────────────────────────────────────────────────────────────────────────────
-# SECTION 5 — Cenário Macroeconômico
+# SECTION 4 — Cenário Macroeconômico
 # ──────────────────────────────────────────────────────────────────────────────
 
 st.markdown("### 🌐 Cenário Macroeconômico")
@@ -909,3 +990,216 @@ st.markdown(
     '</div>',
     unsafe_allow_html=True,
 )
+
+st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# SECTION 5 — Performance do Portfólio
+# ──────────────────────────────────────────────────────────────────────────────
+
+st.markdown("""
+<div style="margin-bottom:18px;">
+  <div style="font-size:1.15rem;font-weight:700;color:#e8edf5;letter-spacing:-0.01em;">
+    📊 Performance do Portfólio
+  </div>
+  <div style="font-size:0.80rem;color:#8b9ab0;margin-top:4px;">
+    Evolução histórica do portfólio comparada com benchmarks de mercado
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
+# Mapa: label amigável → chave interna de _segment_vals
+_PERF_SEG_MAP = {
+    "Tudo":       "Total",
+    "Ações":      "Ações",
+    "FII":        "FIIs",
+    "ETF":        "ETFs",
+    "Renda Fixa": "Renda Fixa + TD",
+}
+
+# Cores por benchmark (harmônicas com o dark theme)
+_BENCH_COLORS = {
+    "IBOV":    "#ffc850",
+    "CDI":     "#6395ca",
+    "IFIX":    "#b763ca",
+    "S&P 500": "#ca9663",
+    "Nasdaq":  "#ca6363",
+    "IPCA":    "#63ca96",
+    "SELIC":   "#c8d4e0",
+}
+
+if not snapshots or len(snapshots) < 2:
+    st.info(
+        "São necessários ao menos **2 snapshots** para exibir a evolução do portfólio. "
+        "Importe mais relatórios XP na página **Importações**."
+    )
+else:
+    # ── Prepara dataframe ─────────────────────────────────────────────────────
+    _df_perf = pd.DataFrame(snapshots)
+    _df_perf["report_date"] = pd.to_datetime(_df_perf["report_date"], errors="coerce")
+    _df_perf = (
+        _df_perf.dropna(subset=["report_date"])
+                .sort_values("report_date")
+                .reset_index(drop=True)
+    )
+    _df_perf["total_market"]   = pd.to_numeric(_df_perf.get("total_market",   0), errors="coerce").fillna(0.0)
+    _df_perf["total_invested"] = pd.to_numeric(_df_perf.get("total_invested", 0), errors="coerce").fillna(0.0)
+    _perf_dates_iso = tuple(_df_perf["report_date"].dt.strftime("%Y-%m-%d").tolist())
+    _perf_dates_ts  = list(_df_perf["report_date"])
+
+    # ── Controles ─────────────────────────────────────────────────────────────
+    _pc1, _pc2, _pc3 = st.columns([3, 3, 6])
+
+    with _pc1:
+        _perf_view = st.radio(
+            "Visualização",
+            ["Variação %", "Patrimônio R$"],
+            horizontal=True,
+            key="perf_view",
+        )
+
+    with _pc2:
+        _perf_seg = st.selectbox(
+            "Segmento da carteira",
+            list(_PERF_SEG_MAP.keys()),
+            key="perf_seg",
+        )
+
+    with _pc3:
+        _perf_bench = st.multiselect(
+            "Benchmarks para comparação (máx 4)",
+            list(_BENCH_COLORS.keys()),
+            default=["IBOV", "CDI"],
+            max_selections=4,
+            key="perf_bench",
+            placeholder="Selecione benchmarks...",
+        )
+
+    # ── Série do portfólio ────────────────────────────────────────────────────
+    _seg_key   = _PERF_SEG_MAP.get(_perf_seg, "Total")
+    _port_raw  = _segment_vals(_df_perf, _seg_key)
+    _show_pct  = (_perf_view == "Variação %")
+    _port_plot = _normalize100(_port_raw) if _show_pct else _port_raw
+    _y_prefix  = ""     if _show_pct else "R$ "
+    _y_fmt     = ".1f"  if _show_pct else ",.0f"
+
+    # ── Dados de benchmarks (cacheado 1 h) ────────────────────────────────────
+    _idx_perf = _load_index_series(_perf_dates_iso)
+
+    # ── Gráfico premium ───────────────────────────────────────────────────────
+    _fig_perf = go.Figure()
+
+    # Linha de referência em 100 (apenas modo %)
+    if _show_pct:
+        _fig_perf.add_hline(
+            y=100,
+            line_dash="dash",
+            line_color="rgba(255,255,255,0.12)",
+            line_width=1,
+            annotation_text="Base",
+            annotation_font_color="rgba(255,255,255,0.25)",
+            annotation_font_size=9,
+            annotation_position="left",
+        )
+
+    # Área do portfólio
+    _fig_perf.add_trace(go.Scatter(
+        x=_perf_dates_ts,
+        y=_port_plot,
+        name=f"Portfólio — {_perf_seg}",
+        mode="lines+markers",
+        line=dict(color="#63cab7", width=2.5, shape="spline", smoothing=0.7),
+        marker=dict(
+            size=6,
+            color="#63cab7",
+            line=dict(width=1.5, color="rgba(18,28,42,0.9)"),
+        ),
+        fill="tozeroy" if not _show_pct else "none",
+        fillcolor="rgba(99,202,183,0.07)",
+        hovertemplate=(
+            "<b>%{x|%d/%m/%Y}</b><br>"
+            f"Portfólio ({_perf_seg}): {_y_prefix}%{{y:{_y_fmt}}}"
+            "<extra></extra>"
+        ),
+    ))
+
+    # Linhas dos benchmarks
+    for _bname in _perf_bench:
+        if _bname not in _idx_perf:
+            continue
+        _bvals  = _normalize100(_idx_perf[_bname]) if _show_pct else _idx_perf[_bname]
+        _bcolor = _BENCH_COLORS.get(_bname, "#8b9ab0")
+        _fig_perf.add_trace(go.Scatter(
+            x=_perf_dates_ts,
+            y=_bvals,
+            name=_bname,
+            mode="lines",
+            line=dict(color=_bcolor, width=1.8, shape="spline", smoothing=0.6, dash="dot"),
+            opacity=0.88,
+            hovertemplate=(
+                "<b>%{x|%d/%m/%Y}</b><br>"
+                f"{_bname}: {_y_prefix}%{{y:{_y_fmt}}}"
+                "<extra></extra>"
+            ),
+        ))
+
+    _fig_perf.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(t=16, b=48, l=0, r=0),
+        xaxis=dict(
+            showgrid=False,
+            color="#8b9ab0",
+            tickformat="%b/%y",
+            tickfont=dict(size=11),
+            linecolor="rgba(255,255,255,0.08)",
+            showline=True,
+            zeroline=False,
+        ),
+        yaxis=dict(
+            showgrid=True,
+            gridcolor="rgba(255,255,255,0.05)",
+            gridwidth=1,
+            color="#8b9ab0",
+            tickfont=dict(size=11),
+            tickprefix=_y_prefix,
+            zeroline=False,
+            title=None,
+        ),
+        legend=dict(
+            orientation="h",
+            y=-0.18,
+            x=0.5,
+            xanchor="center",
+            font=dict(size=11, color="#c8d4e0"),
+            bgcolor="rgba(0,0,0,0)",
+            itemgap=20,
+        ),
+        height=430,
+        hovermode="x unified",
+        hoverlabel=dict(
+            bgcolor="rgba(18,28,48,0.95)",
+            font_size=12,
+            font_color="#e8edf5",
+            bordercolor="rgba(255,255,255,0.15)",
+            namelength=-1,
+        ),
+    )
+
+    st.plotly_chart(_fig_perf, use_container_width=True)
+
+    # Nota de rodapé + aviso de benchmarks sem dados
+    _bench_missing = [b for b in _perf_bench if b not in _idx_perf]
+    _footer = (
+        "Base 100 no 1º snapshot. "
+        "Fontes: Yahoo Finance (IBOV, IFIX, S&P 500, Nasdaq) · BCB (CDI, IPCA, SELIC). "
+        "Atualizado a cada hora."
+    )
+    if _bench_missing:
+        _footer += f"  ⚠ Sem dados: {', '.join(_bench_missing)}."
+    st.markdown(
+        f'<div style="text-align:center;font-size:0.68rem;color:#8b9ab0;margin-top:-8px;">'
+        f'{_footer}'
+        f'</div>',
+        unsafe_allow_html=True,
+    )

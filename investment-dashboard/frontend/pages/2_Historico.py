@@ -12,6 +12,21 @@ from api_client import get_assets, get_incomes, get_snapshots
 
 st.set_page_config(page_title="Histórico", page_icon="📈", layout="wide")
 
+st.markdown("""
+<style>
+.income-grid { display: flex; gap: 14px; margin: 14px 0; flex-wrap: wrap; }
+.income-card {
+    flex: 1; min-width: 140px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px; padding: 16px 18px;
+}
+.income-label { font-size: 0.70rem; color: #8b9ab0; text-transform: uppercase;
+                letter-spacing: .05em; margin-bottom: 5px; }
+.income-value { font-size: 1.25rem; font-weight: 700; color: #ffc850; }
+</style>
+""", unsafe_allow_html=True)
+
 st.title("📈 Histórico do Portfólio")
 
 
@@ -150,6 +165,38 @@ if not df_inc.empty:
         plot_bgcolor="rgba(0,0,0,0)",
     )
     st.plotly_chart(fig_mensal, use_container_width=True)
+
+    # ── Stat cards de renda ────────────────────────────────────────────────────
+    _ano_atual = pd.Timestamp.now().year
+    _renda_ano = float(df_inc[df_inc["date"].dt.year == _ano_atual]["amount"].sum())
+    _cutoff_12 = pd.Timestamp.now() - pd.DateOffset(months=12)
+    _last12    = monthly[monthly["mes"] >= _cutoff_12]["amount"]
+    _media_12m  = float(_last12.mean()) if not _last12.empty else 0.0
+    _proj_12m   = _media_12m * 12
+
+    def _brs_h(v: float) -> str:
+        try:
+            f = f"{float(v):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            return f"R$ {f}"
+        except Exception:
+            return "—"
+
+    st.markdown(f"""
+    <div class="income-grid">
+      <div class="income-card">
+        <div class="income-label">Renda Anual {_ano_atual}</div>
+        <div class="income-value">{_brs_h(_renda_ano)}</div>
+      </div>
+      <div class="income-card">
+        <div class="income-label">Média Mensal (12m)</div>
+        <div class="income-value">{_brs_h(_media_12m)}</div>
+      </div>
+      <div class="income-card">
+        <div class="income-label">Projeção Próximos 12m</div>
+        <div class="income-value">{_brs_h(_proj_12m)}</div>
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
 
     col1, col2 = st.columns(2)
 

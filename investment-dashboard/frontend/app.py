@@ -1,25 +1,16 @@
+"""
+Ponto de entrada do dashboard.
+Usa st.navigation para controlar o sidebar — o item "app" não aparece.
+A primeira página da lista (Dashboard) é exibida por padrão.
+"""
 import streamlit as st
 
-st.set_page_config(
-    page_title="Dashboard de Investimentos B3",
-    page_icon="📊",
-    layout="wide",
-    initial_sidebar_state="expanded",
+pg = st.navigation(
+    [
+        st.Page("pages/1_Dashboard.py",   title="Dashboard",    icon="📊"),
+        st.Page("pages/2_Historico.py",   title="Histórico",    icon="📈"),
+        st.Page("pages/3_Carteira.py",    title="Carteira",     icon="💼"),
+        st.Page("pages/4_Importacoes.py", title="Importações",  icon="📥"),
+    ]
 )
-
-st.title("📊 Dashboard de Investimentos B3")
-st.markdown("""
-Bem-vindo ao seu painel de controle de investimentos.
-
-Use o menu lateral para navegar entre as seções:
-
-| Página | Descrição |
-|---|---|
-| **📊 Dashboard** | Visão geral, KPIs, distribuição setorial e métricas de portfólio |
-| **📈 Histórico** | Evolução do patrimônio e histórico de proventos |
-| **💼 Carteira** | Tabela detalhada de posições ativas com filtros |
-| **📥 Importações** | Importe seus dados diretamente do portal da B3 |
-""")
-
-st.divider()
-st.info("Acesse **Importações** para carregar seus dados da B3 caso ainda não tenha feito.")
+pg.run()
