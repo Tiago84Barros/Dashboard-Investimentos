@@ -17,6 +17,11 @@ from api_client import get_assets, get_incomes, get_portfolio, wait_for_backend
 
 st.set_page_config(page_title="Carteira", page_icon="💼", layout="wide")
 
+st.markdown(
+    '<style>[data-testid="stSidebarNav"] li:first-child{display:none!important;}</style>',
+    unsafe_allow_html=True,
+)
+
 # ── Formatação numérica brasileira ─────────────────────────────────────────────
 
 def _br(val: float, decimals: int = 2) -> str:

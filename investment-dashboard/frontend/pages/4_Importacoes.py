@@ -11,6 +11,12 @@ import streamlit as st
 API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8081/api/v1")
 
 st.set_page_config(page_title="Importações", page_icon="📥", layout="wide")
+
+st.markdown(
+    '<style>[data-testid="stSidebarNav"] li:first-child{display:none!important;}</style>',
+    unsafe_allow_html=True,
+)
+
 st.title("📥 Importação de Dados")
 
 # ═══════════════════════════════════════════════════════════════════════════════

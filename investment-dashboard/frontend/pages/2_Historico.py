@@ -14,6 +14,9 @@ st.set_page_config(page_title="Histórico", page_icon="📈", layout="wide")
 
 st.markdown("""
 <style>
+/* Oculta o item "app" do sidebar */
+[data-testid="stSidebarNav"] li:first-child { display: none !important; }
+
 .income-grid { display: flex; gap: 14px; margin: 14px 0; flex-wrap: wrap; }
 .income-card {
     flex: 1; min-width: 140px;

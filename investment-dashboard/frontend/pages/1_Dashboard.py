@@ -22,6 +22,9 @@ st.set_page_config(page_title="Dashboard", page_icon="📊", layout="wide")
 # ── CSS global ─────────────────────────────────────────────────────────────────
 st.markdown("""
 <style>
+/* Oculta o item "app" do sidebar (primeiro item da nav automática do Streamlit) */
+[data-testid="stSidebarNav"] li:first-child { display: none !important; }
+
 /* KPI bar */
 .kpi-grid { display: flex; gap: 14px; margin-bottom: 6px; flex-wrap: wrap; }
 .kpi-card {
@@ -1096,10 +1099,6 @@ else:
             line_dash="dash",
             line_color="rgba(255,255,255,0.12)",
             line_width=1,
-            annotation_text="Base",
-            annotation_font_color="rgba(255,255,255,0.25)",
-            annotation_font_size=9,
-            annotation_position="left",
         )
 
     # Área do portfólio
@@ -1179,8 +1178,7 @@ else:
         hovermode="x unified",
         hoverlabel=dict(
             bgcolor="rgba(18,28,48,0.95)",
-            font_size=12,
-            font_color="#e8edf5",
+            font=dict(size=12, color="#e8edf5"),
             bordercolor="rgba(255,255,255,0.15)",
             namelength=-1,
         ),
