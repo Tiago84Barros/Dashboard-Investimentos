@@ -13,7 +13,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from api_client import get_assets, get_incomes, get_live_prices, get_portfolio, get_snapshots
+from api_client import get_assets, get_incomes, get_portfolio, get_snapshots
 
 st.set_page_config(page_title="Dashboard", page_icon="📊", layout="wide")
 
@@ -136,9 +136,31 @@ def _load_all():
     snapshots = get_snapshots()
     return portfolio, incomes, assets, snapshots
 
-@st.cache_data(ttl=300, show_spinner=False)   # cotações ao vivo — cache 5 min
-def _load_prices():
-    return get_live_prices()
+_YF_QUOTE_D = "https://query1.finance.yahoo.com/v7/finance/quote"
+_YF_HDRS_D  = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+_TRADEABLE_D = {"stock", "fii", "etf"}
+
+@st.cache_data(ttl=300, show_spinner=False)   # cotações ao vivo — direto no Yahoo Finance
+def _load_prices(tickers: tuple) -> dict:
+    if not tickers:
+        return {}
+    try:
+        symbols = ",".join(f"{t}.SA" for t in tickers)
+        r = requests.get(
+            f"{_YF_QUOTE_D}?symbols={symbols}&lang=pt-BR&region=BR",
+            headers=_YF_HDRS_D,
+            timeout=8,
+        )
+        items = (r.json().get("quoteResponse") or {}).get("result") or []
+        result: dict = {}
+        for item in items:
+            tk = str(item.get("symbol", "")).removesuffix(".SA")
+            price = item.get("regularMarketPrice")
+            if price:
+                result[tk] = {"price": float(price)}
+        return result
+    except Exception:
+        return {}
 
 st.title("📊 Central de Comando")
 
@@ -164,13 +186,16 @@ df["market_value"] = pd.to_numeric(df["market_value"], errors="coerce").fillna(0
 df["quantity"]     = pd.to_numeric(df["quantity"],     errors="coerce").fillna(0.0)
 df["avg_price"]    = pd.to_numeric(df["avg_price"],    errors="coerce").fillna(0.0)
 
-# ── Aplica cotações ao vivo (stock/fii/etf) ───────────────────────────────────
-live_prices = _load_prices()   # {ticker: {price, change_pct, prev_close}}
+# ── Aplica cotações ao vivo (stock/fii/etf) — direto no Yahoo Finance ─────────
+_tickers_d = tuple(sorted(
+    row["ticker"] for _, row in df.iterrows()
+    if row.get("asset_type") in _TRADEABLE_D
+))
+live_prices = _load_prices(_tickers_d)
 for idx, row in df.iterrows():
     t = row["ticker"]
     if t in live_prices and live_prices[t].get("price"):
-        p = float(live_prices[t]["price"])
-        df.at[idx, "market_value"] = p * float(row["quantity"])
+        df.at[idx, "market_value"] = float(live_prices[t]["price"]) * float(row["quantity"])
 
 total_cost   = float(df["gross_cost"].sum())
 total_market = float(df["market_value"].sum())

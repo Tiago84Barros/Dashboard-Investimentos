@@ -11,7 +11,7 @@ import plotly.express as px
 import requests
 import streamlit as st
 
-from api_client import API_BASE, get_assets, get_incomes, get_live_prices, get_portfolio
+from api_client import get_assets, get_incomes, get_portfolio
 
 st.set_page_config(page_title="Carteira", page_icon="💼", layout="wide")
 
@@ -107,57 +107,41 @@ st.markdown("""
 
 st.title("💼 Carteira Detalhada")
 
-# ── Gerenciador de exclusões ───────────────────────────────────────────────────
-
-def get_exclusions() -> list[str]:
-    try:
-        r = requests.get(f"{API_BASE}/exclusions", timeout=5)
-        return r.json() if r.ok else []
-    except Exception:
-        return []
-
-def add_exclusion(ticker: str) -> None:
-    requests.post(f"{API_BASE}/exclusions/{ticker.upper()}", timeout=5)
-    st.cache_data.clear()
-
-def remove_exclusion(ticker: str) -> None:
-    requests.delete(f"{API_BASE}/exclusions/{ticker.upper()}", timeout=5)
-    st.cache_data.clear()
-
-with st.expander("⚙️ Gerenciar ativos excluídos da carteira", expanded=False):
-    st.caption("Oculte ativos que já foram vendidos mas ainda aparecem por dados incompletos.")
-    excluded = get_exclusions()
-    col_add, col_list = st.columns([2, 3])
-    with col_add:
-        new_ticker = st.text_input("Excluir ticker:", placeholder="Ex: SAPR11").strip().upper()
-        if st.button("➕ Excluir da carteira", disabled=not new_ticker):
-            add_exclusion(new_ticker)
-            st.success(f"{new_ticker} removido da carteira ativa.")
-            st.rerun()
-    with col_list:
-        if excluded:
-            st.markdown("**Ativos excluídos:**")
-            for tk in excluded:
-                c1, c2 = st.columns([3, 1])
-                c1.write(f"~~{tk}~~")
-                if c2.button("↩️ Reativar", key=f"reativa_{tk}"):
-                    remove_exclusion(tk)
-                    st.success(f"{tk} reativado.")
-                    st.rerun()
-        else:
-            st.info("Nenhum ativo excluído manualmente.")
-
-st.divider()
-
 # ── Carrega dados ──────────────────────────────────────────────────────────────
+
+_YF_QUOTE = "https://query1.finance.yahoo.com/v7/finance/quote"
+_YF_HDRS  = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+_TRADEABLE = {"stock", "fii", "etf"}
 
 @st.cache_data(ttl=120)
 def load():
     return get_portfolio(), get_incomes()
 
-@st.cache_data(ttl=300, show_spinner=False)   # cotações ao vivo — cache 5 min
-def load_prices():
-    return get_live_prices()
+@st.cache_data(ttl=300, show_spinner=False)   # cotações ao vivo — direto no Yahoo Finance (sem passar pelo backend)
+def load_prices(tickers: tuple) -> dict:
+    """Busca cotações diretamente no Yahoo Finance. Cache 5 min. Nunca trava."""
+    if not tickers:
+        return {}
+    try:
+        symbols = ",".join(f"{t}.SA" for t in tickers)
+        r = requests.get(
+            f"{_YF_QUOTE}?symbols={symbols}&lang=pt-BR&region=BR",
+            headers=_YF_HDRS,
+            timeout=8,
+        )
+        items = (r.json().get("quoteResponse") or {}).get("result") or []
+        result: dict = {}
+        for item in items:
+            tk = str(item.get("symbol", "")).removesuffix(".SA")
+            price = item.get("regularMarketPrice")
+            if price:
+                result[tk] = {
+                    "price":      float(price),
+                    "change_pct": float(item.get("regularMarketChangePercent") or 0.0),
+                }
+        return result
+    except Exception:
+        return {}
 
 with st.spinner("Carregando carteira..."):
     try:
@@ -191,8 +175,12 @@ df["renda_recebida"] = df["ticker"].map(renda_por_ticker).fillna(0.0)
 total = df["gross_cost"].sum()
 df["peso"] = df["gross_cost"] / total * 100
 
-# ── Preços ao vivo (Yahoo Finance) ────────────────────────────────────────────
-prices = load_prices()   # {ticker: {price, change_pct, prev_close}}
+# ── Preços ao vivo (Yahoo Finance direto — sem backend) ───────────────────────
+_tradeable_tickers = tuple(sorted(
+    r["ticker"] for r in portfolio
+    if r.get("asset_type") in _TRADEABLE
+))
+prices = load_prices(_tradeable_tickers)   # {ticker: {price, change_pct}}
 
 if "market_value" not in df.columns:
     df["market_value"] = 0.0
