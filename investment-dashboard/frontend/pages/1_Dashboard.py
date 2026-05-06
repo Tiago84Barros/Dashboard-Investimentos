@@ -517,92 +517,47 @@ with col_left:
     </div>
     """, unsafe_allow_html=True)
 
-# ── RIGHT: Desempenho vs Indicadores ─────────────────────────────────────────
+# ── RIGHT: Evolução Patrimonial ───────────────────────────────────────────────
 
 with col_right:
-    st.markdown("**📈 Desempenho vs Indicadores**")
-    if not snapshots or len(snapshots) < 2:
-        st.info("Dados insuficientes para comparação. Importe mais relatórios para ver a evolução histórica.")
+    st.markdown("**📈 Evolução Patrimonial**")
+    if not snapshots:
+        st.info("Nenhum snapshot histórico disponível.")
     else:
         df_snap = pd.DataFrame(snapshots)
         df_snap["report_date"] = pd.to_datetime(df_snap["report_date"], errors="coerce")
         df_snap = df_snap.dropna(subset=["report_date"]).sort_values("report_date")
         df_snap["total_market"]   = pd.to_numeric(df_snap.get("total_market",   0), errors="coerce").fillna(0.0)
         df_snap["total_invested"] = pd.to_numeric(df_snap.get("total_invested", 0), errors="coerce").fillna(0.0)
-
-        dates_iso = tuple(df_snap["report_date"].dt.strftime("%Y-%m-%d").tolist())
-        dates_ts  = list(df_snap["report_date"])
-
-        # Controles: segmento + índices
-        _c1, _c2 = st.columns([4, 6])
-        with _c1:
-            segment = st.selectbox(
-                "Segmento",
-                ["Total", "Ações", "FIIs", "ETFs", "Renda Fixa + TD"],
-                key="dash_seg",
-                label_visibility="collapsed",
-            )
-        with _c2:
-            indices_sel = st.multiselect(
-                "Indicadores",
-                ["IBOV", "CDI", "IFIX", "IPCA", "S&P 500"],
-                default=["IBOV", "CDI"],
-                max_selections=2,
-                key="dash_idx",
-                label_visibility="collapsed",
-                placeholder="Escolha até 2 indicadores",
-            )
-
-        # Carrega séries dos índices (cacheado 1h)
-        idx_data = _load_index_series(dates_iso)
-
-        # Série normalizada do portfólio
-        port_raw  = _segment_vals(df_snap, segment)
-        port_norm = _normalize100(port_raw)
-
-        # Gráfico de comparação
-        idx_colors = ["#ffc850", "#6395ca", "#b763ca"]
-        fig_cmp = go.Figure()
-
-        fig_cmp.add_trace(go.Scatter(
-            x=dates_ts,
-            y=port_norm,
-            name=f"Portfólio — {segment}",
-            mode="lines+markers",
-            line=dict(color="#63cab7", width=2.5),
-            marker=dict(size=5, color="#63cab7"),
-            hovertemplate="%{x|%d/%m/%Y}<br>%{y:.1f}<extra>Portfólio</extra>",
-        ))
-
-        for i, idx_name in enumerate(indices_sel):
-            if idx_name in idx_data:
-                norm = _normalize100(idx_data[idx_name])
-                fig_cmp.add_trace(go.Scatter(
-                    x=dates_ts,
-                    y=norm,
-                    name=idx_name,
-                    mode="lines",
-                    line=dict(color=idx_colors[i % len(idx_colors)], width=1.8, dash="dot"),
-                    hovertemplate="%{x|%d/%m/%Y}<br>%{y:.1f}<extra>" + idx_name + "</extra>",
-                ))
-
-        fig_cmp.update_layout(
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            margin=dict(t=10, b=10, l=0, r=0),
-            xaxis=dict(showgrid=False, color="#8b9ab0", tickformat="%b/%y"),
-            yaxis=dict(
-                showgrid=True,
-                gridcolor="rgba(255,255,255,0.05)",
-                color="#8b9ab0",
-                tickformat=".0f",
-            ),
-            legend=dict(orientation="h", y=1.12, font=dict(size=9)),
-            height=310,
-            hovermode="x unified",
+        df_snap["plot_val"] = df_snap.apply(
+            lambda r: r["total_market"] if r["total_market"] > 0.1 * r["total_invested"]
+            else r["total_invested"], axis=1
         )
-        st.plotly_chart(fig_cmp, use_container_width=True)
-        st.caption("Base 100 = 1º snapshot. Fontes: Yahoo Finance, BCB.")
+
+        if len(df_snap) < 2:
+            st.info("Importe mais relatórios para ver a evolução patrimonial.")
+        else:
+            fig_evol = go.Figure()
+            fig_evol.add_trace(go.Scatter(
+                x=df_snap["report_date"],
+                y=df_snap["plot_val"],
+                mode="lines",
+                line=dict(color="#63cab7", width=2.5),
+                fill="tozeroy",
+                fillcolor="rgba(99,202,183,0.12)",
+                hovertemplate="%{x|%d/%m/%Y}<br>R$ %{y:,.0f}<extra></extra>",
+            ))
+            fig_evol.update_layout(
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(t=10, b=10, l=0, r=0),
+                xaxis=dict(showgrid=False, color="#8b9ab0", tickformat="%b/%y"),
+                yaxis=dict(showgrid=True, gridcolor="rgba(255,255,255,0.05)",
+                           color="#8b9ab0", tickprefix="R$ ", tickformat=",.0f"),
+                showlegend=False,
+                height=300,
+            )
+            st.plotly_chart(fig_evol, use_container_width=True)
 
 st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
 
