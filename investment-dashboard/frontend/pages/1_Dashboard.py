@@ -140,28 +140,35 @@ def _load_all():
         f_snap = ex.submit(get_snapshots)
     return f_port.result(), f_inc.result(), f_ast.result(), f_snap.result()
 
-_YF_QUOTE_D = "https://query1.finance.yahoo.com/v7/finance/quote"
-_YF_HDRS_D  = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 _TRADEABLE_D = {"stock", "fii", "etf"}
 
-@st.cache_data(ttl=300, show_spinner=False)   # cotações ao vivo — direto no Yahoo Finance
+@st.cache_data(ttl=300, show_spinner=False)
 def _load_prices(tickers: tuple) -> dict:
+    """Cotações via yfinance — lida com auth do Yahoo Finance automaticamente."""
     if not tickers:
         return {}
     try:
-        symbols = ",".join(f"{t}.SA" for t in tickers)
-        r = requests.get(
-            f"{_YF_QUOTE_D}?symbols={symbols}&lang=pt-BR&region=BR",
-            headers=_YF_HDRS_D,
-            timeout=8,
+        import yfinance as yf
+        symbols = [f"{t}.SA" for t in tickers]
+        df = yf.download(
+            tickers=" ".join(symbols),
+            period="5d",
+            interval="1d",
+            auto_adjust=True,
+            progress=False,
         )
-        items = (r.json().get("quoteResponse") or {}).get("result") or []
+        if df.empty:
+            return {}
+        is_multi = isinstance(df.columns, pd.MultiIndex)
         result: dict = {}
-        for item in items:
-            tk = str(item.get("symbol", "")).removesuffix(".SA")
-            price = item.get("regularMarketPrice")
-            if price:
-                result[tk] = {"price": float(price)}
+        for t, sym in zip(tickers, symbols):
+            try:
+                closes = (df["Close"][sym] if is_multi else df["Close"]).dropna()
+                if len(closes) == 0:
+                    continue
+                result[t] = {"price": float(closes.iloc[-1])}
+            except Exception:
+                continue
         return result
     except Exception:
         return {}

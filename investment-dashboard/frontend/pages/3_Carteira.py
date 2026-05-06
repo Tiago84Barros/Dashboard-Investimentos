@@ -111,8 +111,6 @@ st.title("💼 Carteira Detalhada")
 
 # ── Carrega dados ──────────────────────────────────────────────────────────────
 
-_YF_QUOTE = "https://query1.finance.yahoo.com/v7/finance/quote"
-_YF_HDRS  = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 _TRADEABLE = {"stock", "fii", "etf"}
 
 @st.cache_data(ttl=300)
@@ -124,28 +122,41 @@ def load():
         f_ast  = ex.submit(get_assets)
     return f_port.result(), f_inc.result(), f_ast.result()
 
-@st.cache_data(ttl=300, show_spinner=False)   # cotações ao vivo — direto no Yahoo Finance (sem passar pelo backend)
+@st.cache_data(ttl=300, show_spinner=False)
 def load_prices(tickers: tuple) -> dict:
-    """Busca cotações diretamente no Yahoo Finance. Cache 5 min. Nunca trava."""
+    """
+    Busca cotações via yfinance — lida com auth do Yahoo Finance automaticamente.
+    Retorna {ticker: {price, change_pct}}. Nunca lança exceção.
+    """
     if not tickers:
         return {}
     try:
-        symbols = ",".join(f"{t}.SA" for t in tickers)
-        r = requests.get(
-            f"{_YF_QUOTE}?symbols={symbols}&lang=pt-BR&region=BR",
-            headers=_YF_HDRS,
-            timeout=8,
+        import yfinance as yf
+        symbols = [f"{t}.SA" for t in tickers]
+        df = yf.download(
+            tickers=" ".join(symbols),
+            period="5d",
+            interval="1d",
+            auto_adjust=True,
+            progress=False,
         )
-        items = (r.json().get("quoteResponse") or {}).get("result") or []
+        if df.empty:
+            return {}
+
         result: dict = {}
-        for item in items:
-            tk = str(item.get("symbol", "")).removesuffix(".SA")
-            price = item.get("regularMarketPrice")
-            if price:
-                result[tk] = {
-                    "price":      float(price),
-                    "change_pct": float(item.get("regularMarketChangePercent") or 0.0),
-                }
+        is_multi = isinstance(df.columns, pd.MultiIndex)
+
+        for t, sym in zip(tickers, symbols):
+            try:
+                closes = (df["Close"][sym] if is_multi else df["Close"]).dropna()
+                if len(closes) == 0:
+                    continue
+                price      = float(closes.iloc[-1])
+                prev_close = float(closes.iloc[-2]) if len(closes) >= 2 else price
+                change_pct = (price - prev_close) / prev_close * 100 if prev_close else 0.0
+                result[t]  = {"price": price, "change_pct": change_pct}
+            except Exception:
+                continue
         return result
     except Exception:
         return {}
