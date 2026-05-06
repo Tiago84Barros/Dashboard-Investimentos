@@ -7,21 +7,24 @@ import requests
 
 API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8081/api/v1")
 
+# Timeout maior para lidar com cold-start do Railway (primeiro request pode demorar 20-25s)
+_TIMEOUT = 35
+
 
 def _get(path: str) -> list | dict:
-    resp = requests.get(f"{API_BASE}{path}", timeout=15)
+    resp = requests.get(f"{API_BASE}{path}", timeout=_TIMEOUT)
     resp.raise_for_status()
     return resp.json()
 
 
 def _post(path: str, payload: dict) -> dict:
-    resp = requests.post(f"{API_BASE}{path}", json=payload, timeout=15)
+    resp = requests.post(f"{API_BASE}{path}", json=payload, timeout=_TIMEOUT)
     resp.raise_for_status()
     return resp.json()
 
 
 def _delete(path: str) -> None:
-    resp = requests.delete(f"{API_BASE}{path}", timeout=15)
+    resp = requests.delete(f"{API_BASE}{path}", timeout=_TIMEOUT)
     resp.raise_for_status()
 
 
@@ -34,8 +37,7 @@ def get_snapshots() -> list[dict]:
 
 
 def get_live_prices() -> dict:
-    """Cotações em tempo real do Yahoo Finance para ativos da B3 (stock/fii/etf).
-    Retorna {} se indisponível."""
+    """Cotações via backend (fallback — prefira chamar Yahoo Finance direto no frontend)."""
     try:
         return _get("/portfolio/live-prices")
     except Exception:
