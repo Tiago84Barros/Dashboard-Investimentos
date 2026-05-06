@@ -1,116 +1,148 @@
 """
-Dashboard do Portfólio — visão geral com cards CSS, distribuições e métricas.
+1_Dashboard.py — Central de Comando
+Visão executiva: KPIs, estado da carteira, evolução patrimonial, radar de risco,
+ações sugeridas, fluxo de renda e cenário macroeconômico.
 """
 from __future__ import annotations
 
-import html as _html
 from datetime import datetime
+from collections import defaultdict
 
+import requests
 import pandas as pd
-import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from api_client import get_assets, get_incomes, get_portfolio
+from api_client import get_assets, get_incomes, get_portfolio, get_snapshots
 
 st.set_page_config(page_title="Dashboard", page_icon="📊", layout="wide")
 
 # ── CSS global ─────────────────────────────────────────────────────────────────
 st.markdown("""
 <style>
-/* ── KPI cards ── */
-.kpi-grid { display: flex; gap: 14px; margin-bottom: 8px; }
+/* KPI bar */
+.kpi-grid { display: flex; gap: 14px; margin-bottom: 6px; flex-wrap: wrap; }
 .kpi-card {
-    flex: 1; background: rgba(255,255,255,0.04);
+    flex: 1; min-width: 160px;
+    background: rgba(255,255,255,0.04);
     border: 1px solid rgba(255,255,255,0.08);
     border-radius: 14px; padding: 20px 22px;
     transition: border-color .2s;
 }
 .kpi-card:hover { border-color: rgba(99,202,183,0.45); }
-.kpi-label { font-size: 0.72rem; color: #8b9ab0; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
-.kpi-value { font-size: 1.55rem; font-weight: 700; color: #e8edf5; line-height: 1.1; }
+.kpi-label { font-size: 0.72rem; color: #8b9ab0; text-transform: uppercase;
+             letter-spacing: .06em; margin-bottom: 6px; }
+.kpi-value { font-size: 1.45rem; font-weight: 700; color: #e8edf5; line-height: 1.1; }
 .kpi-sub   { font-size: 0.78rem; color: #63cab7; margin-top: 4px; }
+.kpi-pos   { color: #63cab7; }
+.kpi-neg   { color: #ff6b6b; }
+.kpi-neu   { color: #8b9ab0; }
 
-/* ── Metric cards (métricas de portfólio) ── */
-.metric-grid { display: flex; gap: 14px; margin-bottom: 8px; }
-.metric-card {
-    flex: 1; background: rgba(255,255,255,0.04);
-    border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 14px; padding: 18px 20px;
-}
-.metric-label { font-size: 0.70rem; color: #8b9ab0; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 5px; }
-.metric-value { font-size: 1.4rem; font-weight: 700; color: #e8edf5; }
-.metric-badge {
-    display: inline-block; font-size: 0.68rem; font-weight: 600;
-    padding: 2px 8px; border-radius: 20px; margin-top: 5px;
-}
-.badge-green  { background: rgba(99,202,183,.18); color: #63cab7; }
-.badge-yellow { background: rgba(255,200,80,.18);  color: #ffc850; }
-.badge-red    { background: rgba(255,90,90,.18);   color: #ff6b6b; }
-
-/* ── Company cards ── */
-.company-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: 14px; margin-top: 4px;
-}
-.company-card {
+/* Diagnostic card (Estado da Carteira) */
+.diag-card {
     background: rgba(255,255,255,0.04);
     border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 14px; padding: 16px;
-    transition: border-color .2s, transform .15s;
+    border-radius: 14px; padding: 20px 22px;
+    height: 100%;
 }
-.company-card:hover { border-color: rgba(99,202,183,0.45); transform: translateY(-2px); }
-.company-header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-.company-logo {
-    width: 40px; height: 40px; border-radius: 8px;
-    object-fit: contain; background: rgba(255,255,255,0.08);
-    padding: 3px;
+.diag-card h4 { margin: 0 0 14px 0; font-size: 0.95rem; color: #e8edf5; }
+.obs-item {
+    border-left: 3px solid;
+    padding: 8px 12px; margin-bottom: 9px;
+    border-radius: 0 8px 8px 0;
+    font-size: 0.82rem; color: #c8d4e0; line-height: 1.4;
+    background: rgba(255,255,255,0.03);
 }
-.company-logo-placeholder {
-    width: 40px; height: 40px; border-radius: 8px;
-    background: rgba(99,202,183,0.2); display: flex;
-    align-items: center; justify-content: center;
-    font-size: 1rem; font-weight: 700; color: #63cab7;
-    flex-shrink: 0;
+.obs-alerta   { border-color: #ff6b6b; }
+.obs-atencao  { border-color: #ffc850; }
+.obs-positivo { border-color: #63cab7; }
+.obs-info     { border-color: #6395ca; }
+.obs-label    { font-size: 0.70rem; font-weight: 700; text-transform: uppercase;
+                letter-spacing: .05em; margin-bottom: 2px; }
+.label-alerta   { color: #ff6b6b; }
+.label-atencao  { color: #ffc850; }
+.label-positivo { color: #63cab7; }
+.label-info     { color: #6395ca; }
+
+/* Action cards */
+.action-card {
+    border-left: 3px solid;
+    background: rgba(255,255,255,0.03);
+    border-radius: 0 10px 10px 0;
+    padding: 10px 14px; margin-bottom: 10px;
 }
-.company-ticker { font-size: 0.95rem; font-weight: 700; color: #e8edf5; }
-.company-name   { font-size: 0.68rem; color: #8b9ab0; line-height: 1.3; }
-.company-row    { display: flex; justify-content: space-between; margin-top: 7px; }
-.company-key    { font-size: 0.68rem; color: #8b9ab0; }
-.company-val    { font-size: 0.80rem; font-weight: 600; color: #e8edf5; }
-.company-div    { font-size: 0.80rem; font-weight: 600; color: #63cab7; }
-.company-type-badge {
-    font-size: 0.60rem; font-weight: 600; padding: 2px 7px;
-    border-radius: 10px; margin-top: 4px; display: inline-block;
+.action-title { font-size: 0.86rem; font-weight: 700; color: #e8edf5; margin-bottom: 2px; }
+.action-desc  { font-size: 0.78rem; color: #8b9ab0; line-height: 1.4; }
+
+/* Income stat cards */
+.income-grid { display: flex; gap: 14px; margin-top: 12px; flex-wrap: wrap; }
+.income-card {
+    flex: 1; min-width: 140px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px; padding: 16px 18px;
 }
-.badge-stock   { background: rgba(99,149,202,.2);  color: #6395ca; }
-.badge-fii     { background: rgba(183,99,202,.2);  color: #b763ca; }
-.badge-tesouro { background: rgba(255,200,80,.2);  color: #ffc850; }
-.badge-rf      { background: rgba(99,202,150,.2);  color: #63ca96; }
-.badge-etf     { background: rgba(202,150,99,.2);  color: #ca9663; }
-.section-title {
-    font-size: 1.1rem; font-weight: 700; color: #e8edf5;
-    margin: 8px 0 14px 0; padding-bottom: 8px;
-    border-bottom: 1px solid rgba(255,255,255,0.08);
+.income-label { font-size: 0.70rem; color: #8b9ab0; text-transform: uppercase;
+                letter-spacing: .05em; margin-bottom: 5px; }
+.income-value { font-size: 1.25rem; font-weight: 700; color: #ffc850; }
+
+/* Macro cards */
+.macro-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.macro-card {
+    flex: 1; min-width: 110px;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 12px; padding: 12px 14px;
+}
+.macro-label { font-size: 0.68rem; color: #8b9ab0; text-transform: uppercase;
+               letter-spacing: .05em; margin-bottom: 4px; }
+.macro-value { font-size: 1.1rem; font-weight: 700; color: #e8edf5; }
+.macro-chg-pos { font-size: 0.75rem; color: #63cab7; margin-top: 2px; }
+.macro-chg-neg { font-size: 0.75rem; color: #ff6b6b; margin-top: 2px; }
+.macro-chg-neu { font-size: 0.75rem; color: #8b9ab0; margin-top: 2px; }
+
+.section-divider {
+    border: none; border-top: 1px solid rgba(255,255,255,0.07);
+    margin: 24px 0;
 }
 </style>
 """, unsafe_allow_html=True)
 
-st.title("📊 Dashboard do Portfólio")
+# ── Helpers de formatação ──────────────────────────────────────────────────────
+
+def _br(val: float, decimals: int = 2) -> str:
+    """Formata número no padrão brasileiro: 1.234,56"""
+    try:
+        formatted = f"{float(val):,.{decimals}f}"        # "1,234.56"
+        # troca separadores
+        formatted = formatted.replace(",", "X").replace(".", ",").replace("X", ".")
+        return formatted
+    except Exception:
+        return "—"
+
+def _brs(val: float, decimals: int = 2) -> str:
+    return f"R$ {_br(val, decimals)}"
+
+def _pct(val: float) -> str:
+    return f"{_br(val, 2)}%"
 
 # ── Carrega dados ──────────────────────────────────────────────────────────────
 
 @st.cache_data(ttl=120)
-def load():
-    return get_portfolio(), get_incomes(), get_assets()
+def _load_all():
+    portfolio  = get_portfolio()
+    incomes    = get_incomes()
+    assets     = get_assets()
+    snapshots  = get_snapshots()
+    return portfolio, incomes, assets, snapshots
 
+st.title("📊 Central de Comando")
 
 with st.spinner("Carregando dados..."):
     try:
-        portfolio, incomes, assets = load()
-    except Exception as e:
-        st.error(f"Não foi possível conectar ao servidor: {e}")
+        portfolio, incomes, assets, snapshots = _load_all()
+    except Exception as exc:
+        st.error(f"Não foi possível conectar ao servidor: {exc}")
         st.info("Certifique-se de que o backend está rodando em http://127.0.0.1:8081")
         st.stop()
 
@@ -121,336 +153,696 @@ if not portfolio:
 df = pd.DataFrame(portfolio)
 df = df[df["quantity"] > 0].copy()
 
-# ── Mapa de incomes por ticker ─────────────────────────────────────────────────
+# ── Métricas base ──────────────────────────────────────────────────────────────
 
-ano_atual = datetime.now().year
+df["gross_cost"]    = pd.to_numeric(df["gross_cost"],    errors="coerce").fillna(0.0)
+df["market_value"]  = pd.to_numeric(df["market_value"],  errors="coerce").fillna(0.0)
+df["quantity"]      = pd.to_numeric(df["quantity"],      errors="coerce").fillna(0.0)
+df["avg_price"]     = pd.to_numeric(df["avg_price"],     errors="coerce").fillna(0.0)
+
+total_cost   = float(df["gross_cost"].sum())
+total_market = float(df["market_value"].sum())
+
+# Se market_value for irrelevante, usa custo como patrimônio
+patrimonio = total_market if total_market > 0.1 * total_cost else total_cost
+
+resultado_abs = total_market - total_cost
+resultado_pct = (resultado_abs / total_cost * 100) if total_cost > 0 else 0.0
+
+n_ativos = len(df)
+
+# Proventos
 df_inc = pd.DataFrame(incomes) if incomes else pd.DataFrame()
+renda_total = 0.0
+if not df_inc.empty and "amount" in df_inc.columns:
+    df_inc["amount"] = pd.to_numeric(df_inc["amount"], errors="coerce").fillna(0.0)
+    renda_total = float(df_inc["amount"].sum())
 
-renda_por_ticker: dict[str, float] = {}
-renda_ytd_por_ticker: dict[str, float] = {}
+dy_carteira = (renda_total / total_cost * 100) if total_cost > 0 else 0.0
 
-if not df_inc.empty:
-    df_inc["date"] = pd.to_datetime(df_inc["date"])
-    asset_map = {a["id"]: a["ticker"].upper().rstrip("F") for a in assets}
-    # Para MRFG3 → MBRF3
-    rename_map = {"MRFG3": "MBRF3"}
-    asset_map = {k: rename_map.get(v, v) for k, v in asset_map.items()}
+# ── Distribuição por tipo ──────────────────────────────────────────────────────
 
-    df_inc["ticker_base"] = df_inc["asset_id"].map(asset_map)
-    renda_por_ticker     = df_inc.groupby("ticker_base")["amount"].sum().to_dict()
-    renda_ytd_por_ticker = (
-        df_inc[df_inc["date"].dt.year == ano_atual]
-        .groupby("ticker_base")["amount"].sum().to_dict()
-    )
+type_cost = df.groupby("asset_type")["gross_cost"].sum().to_dict()
 
-df["renda_total"]  = df["ticker"].map(renda_por_ticker).fillna(0.0)
-df["renda_ytd"]    = df["ticker"].map(renda_ytd_por_ticker).fillna(0.0)
-df["yoc"]          = (df["renda_total"] / df["gross_cost"] * 100).where(df["gross_cost"] > 0, 0.0)
+def _type_pct(t: str) -> float:
+    return (type_cost.get(t, 0.0) / total_cost * 100) if total_cost > 0 else 0.0
 
-# ── Totais ─────────────────────────────────────────────────────────────────────
+acoes_pct   = _type_pct("stock")
+fii_pct     = _type_pct("fii")
+etf_pct     = _type_pct("etf")
+tesouro_pct = _type_pct("tesouro")
+rf_pct      = _type_pct("renda_fixa")
+renda_conservadora = tesouro_pct + rf_pct
 
-total_patrimonio = df["gross_cost"].sum()
-div_ytd          = df["renda_ytd"].sum()
-div_total        = df["renda_total"].sum()
-n_ativos         = len(df)
-pct_renda        = (div_total / total_patrimonio * 100) if total_patrimonio > 0 else 0.0
+# HHI e N efetivo
+df["peso"] = df["gross_cost"] / total_cost if total_cost > 0 else 0.0
+hhi = float((df["peso"] ** 2).sum())
+n_efetivo = round(1 / hhi, 1) if hhi > 0 else float(n_ativos)
 
-df["peso"] = df["gross_cost"] / total_patrimonio
-hhi        = float((df["peso"] ** 2).sum())
-effective_n = round(1 / hhi, 1) if hhi > 0 else 0
-top5_peso  = df.nlargest(5, "gross_cost")["peso"].sum() * 100
-n_setores  = df["sector"].nunique()
+# Top 1 ativo
+df_sorted = df.sort_values("gross_cost", ascending=False)
+top1_row    = df_sorted.iloc[0]
+top1_ticker = str(top1_row["ticker"])
+top1_weight = float(top1_row["peso"]) * 100
 
-# ── KPI Cards CSS ──────────────────────────────────────────────────────────────
+# Top setor
+sector_cost = df.groupby("sector")["gross_cost"].sum()
+if not sector_cost.empty:
+    top_sector      = str(sector_cost.idxmax())
+    top_sector_pct  = float(sector_cost.max() / total_cost * 100) if total_cost > 0 else 0.0
+else:
+    top_sector     = "—"
+    top_sector_pct = 0.0
+
+# ──────────────────────────────────────────────────────────────────────────────
+# SECTION 1 — KPI bar
+# ──────────────────────────────────────────────────────────────────────────────
+
+res_color = "kpi-pos" if resultado_abs >= 0 else "kpi-neg"
+res_sign  = "+" if resultado_abs >= 0 else ""
 
 st.markdown(f"""
 <div class="kpi-grid">
   <div class="kpi-card">
-    <div class="kpi-label">Patrimônio Investido</div>
-    <div class="kpi-value">R$ {total_patrimonio:,.0f}</div>
+    <div class="kpi-label">Patrimônio Total</div>
+    <div class="kpi-value">{_brs(patrimonio, 0)}</div>
     <div class="kpi-sub">{n_ativos} posições ativas</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">Proventos {ano_atual}</div>
-    <div class="kpi-value">R$ {div_ytd:,.2f}</div>
-    <div class="kpi-sub">Recebidos no ano atual</div>
+    <div class="kpi-label">Resultado Acumulado</div>
+    <div class="kpi-value {res_color}">{res_sign}{_brs(resultado_abs, 0)}</div>
+    <div class="kpi-sub {res_color}">{res_sign}{_pct(resultado_pct)}</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">Renda Total Acumulada</div>
-    <div class="kpi-value">R$ {div_total:,.0f}</div>
-    <div class="kpi-sub">Histórico completo</div>
+    <div class="kpi-label">Renda Recebida Total</div>
+    <div class="kpi-value">{_brs(renda_total, 0)}</div>
+    <div class="kpi-sub kpi-neu">Histórico completo de proventos</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">% Renda / Patrimônio</div>
-    <div class="kpi-value">{pct_renda:.2f}%</div>
-    <div class="kpi-sub">Yield on Cost histórico</div>
+    <div class="kpi-label">Dividend Yield</div>
+    <div class="kpi-value kpi-pos">{_pct(dy_carteira)}</div>
+    <div class="kpi-sub">Renda / Custo histórico</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Nº de Ativos</div>
+    <div class="kpi-value kpi-neu">{n_ativos}</div>
+    <div class="kpi-sub">N efetivo: {n_efetivo}</div>
   </div>
 </div>
 """, unsafe_allow_html=True)
 
-st.markdown("<br>", unsafe_allow_html=True)
+st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
 
-# ── Categoria por tipo de investimento ────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────────────────
+# SECTION 2 — Estado da Carteira | Evolução Patrimonial
+# ──────────────────────────────────────────────────────────────────────────────
 
-def _tipo_label(row: pd.Series) -> str:
-    t = row["asset_type"]
-    ticker = row["ticker"].upper()
-    if t == "stock":
-        return "Ações"
-    if t == "fii":
-        return "FII"
-    if t == "etf":
-        return "ETF"
-    if t == "tesouro":
-        return "Tesouro Direto"
-    if t == "renda_fixa":
-        if ticker.startswith("CDB"):
-            return "Reserva (CDB)"
-        return "Renda Fixa"
-    return "Outros"
+st.markdown("### 🗂️ Visão Geral")
 
-df["tipo_label"] = df.apply(_tipo_label, axis=1)
+col_left, col_right = st.columns([55, 45])
 
-# ── Gráficos principais ────────────────────────────────────────────────────────
+# ── LEFT: Diagnóstico ─────────────────────────────────────────────────────────
 
-col1, col2 = st.columns(2)
-
-with col1:
-    st.subheader("Distribuição por Ativo")
-    st.caption("Apenas renda variável (Ações e FII)")
-    df_rv = df[df["tipo_label"].isin(["Ações", "FII", "ETF"])].copy()
-    if not df_rv.empty:
-        total_rv = df_rv["gross_cost"].sum()
-        limite   = total_rv * 0.025
-        df_rv["label"] = df_rv.apply(
-            lambda r: r["ticker"] if r["gross_cost"] >= limite else "Outros", axis=1
-        )
-        fig1 = px.pie(
-            df_rv, values="gross_cost", names="label", hole=0.44,
-            color_discrete_sequence=px.colors.qualitative.Set3,
-        )
-        fig1.update_traces(textposition="inside", textinfo="percent+label")
-        fig1.update_layout(showlegend=False, margin=dict(t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-        st.plotly_chart(fig1, use_container_width=True)
-    else:
-        st.info("Nenhum ativo de renda variável encontrado.")
-
-with col2:
-    st.subheader("Distribuição por Tipo")
-    st.caption("Ações · FII · Tesouro Direto · Renda Fixa · Reserva")
-    by_tipo = df.groupby("tipo_label")["gross_cost"].sum().reset_index()
-    TIPO_COLORS = {
-        "Ações":         "#4e9af1",
-        "FII":           "#b45aed",
-        "ETF":           "#f09c2a",
-        "Tesouro Direto":"#ffd460",
-        "Renda Fixa":    "#63cab7",
-        "Reserva (CDB)": "#60d394",
-        "Outros":        "#8b9ab0",
+def _obs(severity: str, text: str) -> str:
+    cls_item  = f"obs-{severity}"
+    cls_label = f"label-{severity}"
+    label_map = {
+        "alerta":   "⚠ Alerta",
+        "atencao":  "! Atenção",
+        "positivo": "✔ Positivo",
+        "info":     "ℹ Info",
     }
-    colors = [TIPO_COLORS.get(t, "#8b9ab0") for t in by_tipo["tipo_label"]]
-    fig2 = px.pie(
-        by_tipo, values="gross_cost", names="tipo_label", hole=0.44,
-        color="tipo_label",
-        color_discrete_map=TIPO_COLORS,
-    )
-    fig2.update_traces(textposition="inside", textinfo="percent+label")
-    fig2.update_layout(showlegend=False, margin=dict(t=10, b=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
-    st.plotly_chart(fig2, use_container_width=True)
-
-st.divider()
-
-# ── Métricas de portfólio em cards CSS ────────────────────────────────────────
-
-hhi_label = ("Alta",   "badge-red")    if hhi > 0.25 else \
-            ("Média",  "badge-yellow") if hhi > 0.10 else \
-            ("Baixa",  "badge-green")
-
-top5_label = ("Alta",   "badge-red")    if top5_peso > 70 else \
-             ("Média",  "badge-yellow") if top5_peso > 50 else \
-             ("Baixa",  "badge-green")
-
-st.markdown(f"""
-<div class="section-title">Métricas de Portfólio</div>
-<div class="metric-grid">
-  <div class="metric-card">
-    <div class="metric-label">Índice HHI</div>
-    <div class="metric-value">{hhi:.4f}</div>
-    <span class="metric-badge {hhi_label[1]}">Concentração {hhi_label[0]}</span>
-    <div style="font-size:0.65rem;color:#8b9ab0;margin-top:4px">0 = diversificado · 1 = concentrado</div>
-  </div>
-  <div class="metric-card">
-    <div class="metric-label">N Efetivo (1/HHI)</div>
-    <div class="metric-value">{effective_n}</div>
-    <span class="metric-badge badge-green">Equivale a {effective_n} ativos iguais</span>
-  </div>
-  <div class="metric-card">
-    <div class="metric-label">Concentração Top 5</div>
-    <div class="metric-value">{top5_peso:.1f}%</div>
-    <span class="metric-badge {top5_label[1]}">Concentração {top5_label[0]}</span>
-    <div style="font-size:0.65rem;color:#8b9ab0;margin-top:4px">Peso das 5 maiores posições</div>
-  </div>
-  <div class="metric-card">
-    <div class="metric-label">Setores</div>
-    <div class="metric-value">{n_setores}</div>
-    <span class="metric-badge badge-green">Diferentes setores</span>
-    <div style="font-size:0.65rem;color:#8b9ab0;margin-top:4px">Diversificação setorial</div>
-  </div>
-</div>
-""", unsafe_allow_html=True)
-
-st.markdown("<br>", unsafe_allow_html=True)
-st.divider()
-
-# ── Distribuição das Ações ────────────────────────────────────────────────────
-
-df_acoes = df[df["asset_type"] == "stock"].copy()
-
-if not df_acoes.empty:
-    st.subheader("📈 Distribuição das Ações")
-    total_acoes = df_acoes["gross_cost"].sum()
-
-    col3, col4 = st.columns(2)
-
-    with col3:
-        st.caption("Por empresa")
-        limite_ac = total_acoes * 0.03
-        df_acoes["label_ac"] = df_acoes.apply(
-            lambda r: r["ticker"] if r["gross_cost"] >= limite_ac else "Outros", axis=1
-        )
-        fig3 = px.pie(
-            df_acoes, values="gross_cost", names="label_ac", hole=0.44,
-            color_discrete_sequence=px.colors.qualitative.Plotly,
-        )
-        fig3.update_traces(textposition="inside", textinfo="percent+label")
-        fig3.update_layout(showlegend=False, margin=dict(t=10, b=10), paper_bgcolor="rgba(0,0,0,0)")
-        st.plotly_chart(fig3, use_container_width=True)
-
-    with col4:
-        st.caption("Por setor")
-        by_setor_ac = df_acoes.groupby("sector")["gross_cost"].sum().reset_index()
-        fig4 = px.pie(
-            by_setor_ac, values="gross_cost", names="sector", hole=0.44,
-            color_discrete_sequence=px.colors.qualitative.Pastel,
-        )
-        fig4.update_traces(textposition="inside", textinfo="percent+label")
-        fig4.update_layout(showlegend=False, margin=dict(t=10, b=10), paper_bgcolor="rgba(0,0,0,0)")
-        st.plotly_chart(fig4, use_container_width=True)
-
-    st.divider()
-
-# ── Cards de empresas ─────────────────────────────────────────────────────────
-
-LOGO_BASE = "https://raw.githubusercontent.com/thefintz/icones-b3/main/icones/{}.png"
-
-TYPE_BADGE = {
-    "stock":      ("Ação",          "badge-stock"),
-    "fii":        ("FII",           "badge-fii"),
-    "etf":        ("ETF",           "badge-etf"),
-    "tesouro":    ("Tesouro",       "badge-tesouro"),
-    "renda_fixa": ("Renda Fixa",    "badge-rf"),
-}
-
-def _safe(val, default=0.0) -> float:
-    """Converte valor para float com segurança."""
-    try:
-        v = float(val)
-        return v if v == v else default  # NaN check
-    except (TypeError, ValueError):
-        return default
-
-
-def _card_html(row: pd.Series, peso_pct: float) -> str:
-    # Escapa texto para HTML (evita quebra por caracteres especiais)
-    ticker     = _html.escape(str(row["ticker"]))
-    name_raw   = str(row.get("asset_name") or "")
-    name       = _html.escape(name_raw[:34] + "…" if len(name_raw) > 34 else name_raw)
-    atype      = str(row.get("asset_type") or "stock")
-
-    renda_ytd  = _safe(row.get("renda_ytd"))
-    renda_tot  = _safe(row.get("renda_total"))
-    yoc        = _safe(row.get("yoc"))
-    gross_cost = _safe(row.get("gross_cost"))
-    qty        = _safe(row.get("quantity"))
-
-    badge_text, badge_cls = TYPE_BADGE.get(atype, ("Outro", "badge-rf"))
-
-    # Logo — tenta carregar; placeholder com iniciais se falhar
-    logo_url = LOGO_BASE.format(ticker)
-    initials = ticker[:2]
-    logo_tag = (
-        f'<img class="company-logo" src="{logo_url}" '
-        f'onerror="this.style.display=\'none\';'
-        f'document.getElementById(\'ph_{ticker}\').style.display=\'flex\';">'
-        f'<div class="company-logo-placeholder" id="ph_{ticker}" style="display:none">{initials}</div>'
-    )
-
-    qty_str = f"{qty:,.0f}" if qty == int(qty) else f"{qty:,.4f}"
-
+    label = label_map.get(severity, severity.capitalize())
     return (
-        f'<div class="company-card">'
-        f'<div class="company-header">{logo_tag}'
-        f'<div><div class="company-ticker">{ticker}</div>'
-        f'<div class="company-name">{name}</div></div></div>'
-        f'<span class="company-type-badge {badge_cls}">{badge_text}</span>'
-        f'<div class="company-row"><span class="company-key">Peso</span>'
-        f'<span class="company-val">{peso_pct:.2f}%</span></div>'
-        f'<div class="company-row"><span class="company-key">Quantidade</span>'
-        f'<span class="company-val">{qty_str}</span></div>'
-        f'<div class="company-row"><span class="company-key">Custo total</span>'
-        f'<span class="company-val">R$ {gross_cost:,.0f}</span></div>'
-        f'<div class="company-row"><span class="company-key">Proventos {ano_atual}</span>'
-        f'<span class="company-div">R$ {renda_ytd:,.2f}</span></div>'
-        f'<div class="company-row"><span class="company-key">Renda hist&oacute;rica</span>'
-        f'<span class="company-div">R$ {renda_tot:,.2f}</span></div>'
-        f'<div class="company-row"><span class="company-key">YoC hist&oacute;rico</span>'
-        f'<span class="company-div">{yoc:.2f}%</span></div>'
+        f'<div class="obs-item {cls_item}">'
+        f'<div class="obs-label {cls_label}">{label}</div>'
+        f'{text}'
         f'</div>'
     )
 
-# ── Consolida Tesouro Direto em uma única linha ────────────────────────────────
+observations: list[str] = []
 
-df_tesouro = df[df["asset_type"] == "tesouro"].copy()
-df_outros  = df[df["asset_type"] != "tesouro"].copy()
-
-if not df_tesouro.empty:
-    tesouro_row = pd.Series({
-        "ticker":      "TESOURO",
-        "asset_name":  f"Tesouro Direto — {len(df_tesouro)} títulos",
-        "asset_type":  "tesouro",
-        "sector":      "Tesouro Direto",
-        "tipo_label":  "Tesouro Direto",
-        "quantity":    df_tesouro["quantity"].sum(),
-        "avg_price":   0.0,
-        "gross_cost":  df_tesouro["gross_cost"].sum(),
-        "renda_total": df_tesouro["renda_total"].sum(),
-        "renda_ytd":   df_tesouro["renda_ytd"].sum(),
-        "yoc":         (df_tesouro["renda_total"].sum() / df_tesouro["gross_cost"].sum() * 100)
-                       if df_tesouro["gross_cost"].sum() > 0 else 0.0,
-        "peso":        df_tesouro["gross_cost"].sum() / total_patrimonio,
-    })
-    df_display = pd.concat([df_outros, tesouro_row.to_frame().T], ignore_index=True)
+# 1. Diversificação por N efetivo
+if n_efetivo < 6:
+    observations.append(_obs("alerta",
+        f"Carteira com baixa diversificação — N efetivo = <b>{n_efetivo}</b> (ideal ≥ 6 ativos equivalentes)."))
+elif n_efetivo >= 12:
+    observations.append(_obs("positivo",
+        f"Boa diversificação — N efetivo = <b>{n_efetivo}</b> ativos equivalentes."))
 else:
-    df_display = df_outros.copy()
+    observations.append(_obs("info",
+        f"Diversificação moderada — N efetivo = <b>{n_efetivo}</b>. Considere ampliar para ≥ 12."))
 
-df_display = df_display.sort_values("gross_cost", ascending=False)
+# 2. Concentração por ativo
+if top1_weight > 20:
+    observations.append(_obs("atencao",
+        f"<b>{top1_ticker}</b> representa <b>{_pct(top1_weight)}</b> do portfólio (limite sugerido: 20%)."))
 
-# ── Monta grade de cards ───────────────────────────────────────────────────────
+# 3. Concentração setorial
+if top_sector_pct > 40:
+    observations.append(_obs("atencao",
+        f"Setor <b>{top_sector}</b> concentra <b>{_pct(top_sector_pct)}</b> do portfólio (limite sugerido: 40%)."))
+elif top_sector_pct > 0:
+    observations.append(_obs("info",
+        f"Maior setor: <b>{top_sector}</b> com <b>{_pct(top_sector_pct)}</b> — dentro do limite de 40%."))
 
-st.markdown('<div class="section-title">Carteira Completa</div>', unsafe_allow_html=True)
+# 4. Exposição a FIIs
+if fii_pct > 25:
+    observations.append(_obs("info",
+        f"FIIs representam <b>{_pct(fii_pct)}</b> do portfólio — exposição relevante ao setor imobiliário."))
+elif fii_pct > 0:
+    observations.append(_obs("info",
+        f"FIIs com <b>{_pct(fii_pct)}</b> de peso — participação modesta no portfólio."))
 
-cards_parts: list[str] = ['<div class="company-grid">']
-for _, row in df_display.iterrows():
-    peso_pct = float(_safe(row.get("peso"))) * 100
-    try:
-        cards_parts.append(_card_html(row, peso_pct))
-    except Exception as e:
-        cards_parts.append(
-            f'<div class="company-card">'
-            f'<div class="company-ticker">{_html.escape(str(row.get("ticker","?")))}</div>'
-            f'<div class="company-key" style="color:#ff6b6b">Erro: {_html.escape(str(e))}</div>'
-            f'</div>'
+# 5. Dividend Yield
+if dy_carteira > 5:
+    observations.append(_obs("positivo",
+        f"Dividend Yield histórico de <b>{_pct(dy_carteira)}</b> — renda relevante sustentando o retorno."))
+
+# 6. Perfil conservador / agressivo
+if renda_conservadora > 60:
+    observations.append(_obs("info",
+        f"Renda fixa + Tesouro somam <b>{_pct(renda_conservadora)}</b> — perfil conservador."))
+elif acoes_pct > 65:
+    observations.append(_obs("info",
+        f"Ações representam <b>{_pct(acoes_pct)}</b> do portfólio — perfil de maior risco/retorno."))
+
+# 7. Resultado acumulado
+if resultado_pct >= 0:
+    observations.append(_obs("positivo",
+        f"Portfólio com resultado positivo de <b>{res_sign}{_pct(resultado_pct)}</b> sobre o custo."))
+else:
+    observations.append(_obs("atencao",
+        f"Portfólio com resultado negativo de <b>{_pct(resultado_pct)}</b> sobre o custo — monitorar."))
+
+obs_html = "".join(observations[:8])
+
+with col_left:
+    st.markdown(f"""
+    <div class="diag-card">
+      <h4>🧭 Estado da Carteira</h4>
+      {obs_html}
+    </div>
+    """, unsafe_allow_html=True)
+
+# ── RIGHT: Evolução Patrimonial ───────────────────────────────────────────────
+
+with col_right:
+    st.markdown("**📈 Evolução Patrimonial**")
+    if not snapshots:
+        st.info("Nenhum snapshot histórico disponível. Os dados de evolução patrimonial serão exibidos à medida que os registros forem acumulados.")
+    else:
+        df_snap = pd.DataFrame(snapshots)
+        df_snap["report_date"] = pd.to_datetime(df_snap["report_date"], errors="coerce")
+        df_snap = df_snap.dropna(subset=["report_date"]).sort_values("report_date")
+        df_snap["total_market"]   = pd.to_numeric(df_snap.get("total_market",   0), errors="coerce").fillna(0.0)
+        df_snap["total_invested"] = pd.to_numeric(df_snap.get("total_invested", 0), errors="coerce").fillna(0.0)
+        # Escolhe coluna de exibição
+        df_snap["plot_val"] = df_snap.apply(
+            lambda r: r["total_market"] if r["total_market"] > 0.1 * r["total_invested"]
+            else r["total_invested"], axis=1
         )
-cards_parts.append('</div>')
 
-st.markdown("".join(cards_parts), unsafe_allow_html=True)
+        if len(df_snap) == 1:
+            st.info(f"Apenas 1 snapshot disponível ({df_snap.iloc[0]['report_date'].strftime('%d/%m/%Y')}). "
+                    "O gráfico de evolução será exibido quando houver mais registros.")
+        else:
+            fig_evol = go.Figure()
+            fig_evol.add_trace(go.Scatter(
+                x=df_snap["report_date"],
+                y=df_snap["plot_val"],
+                mode="lines",
+                line=dict(color="#63cab7", width=2.5),
+                fill="tozeroy",
+                fillcolor="rgba(99,202,183,0.12)",
+                hovertemplate="%{x|%d/%m/%Y}<br>R$ %{y:,.0f}<extra></extra>",
+            ))
+            fig_evol.update_layout(
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                margin=dict(t=10, b=10, l=0, r=0),
+                xaxis=dict(showgrid=False, color="#8b9ab0", tickformat="%b/%y"),
+                yaxis=dict(showgrid=True, gridcolor="rgba(255,255,255,0.05)", color="#8b9ab0",
+                           tickprefix="R$ ", tickformat=",.0f"),
+                showlegend=False,
+                height=300,
+            )
+            st.plotly_chart(fig_evol, use_container_width=True)
+
+st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# SECTION 3 — Radar de Risco | Ações Sugeridas
+# ──────────────────────────────────────────────────────────────────────────────
+
+st.markdown("### 🎯 Análise de Risco")
+
+col_radar, col_actions = st.columns([45, 55])
+
+# ── LEFT: Radar de Risco ──────────────────────────────────────────────────────
+
+radar_dims = [
+    "Concentração\npor ativo",
+    "Concentração\nsetorial",
+    "Exposição\na FIIs",
+    "Baixa\ndiversificação",
+    "Dependência\ndividendos",
+    "Renda\nFixa/Tesouro",
+]
+
+radar_vals = [
+    min(top1_weight * 3, 100),
+    min(top_sector_pct * 2, 100),
+    min(fii_pct * 2, 100),
+    max(0.0, 100 - n_efetivo * 8),
+    min(dy_carteira * 8, 100),
+    min((tesouro_pct + rf_pct) * 1.2, 100),
+]
+
+# Fecha o polígono
+theta_closed = radar_dims + [radar_dims[0]]
+vals_closed  = radar_vals + [radar_vals[0]]
+threshold_closed = [50] * (len(radar_dims) + 1)
+
+with col_radar:
+    st.markdown("**🎯 Radar de Risco**")
+    fig_radar = go.Figure()
+
+    # Linha de limiar (50)
+    fig_radar.add_trace(go.Scatterpolar(
+        r=threshold_closed,
+        theta=theta_closed,
+        mode="lines",
+        line=dict(color="#ffc850", width=1.5, dash="dash"),
+        name="Limiar (50)",
+        hoverinfo="skip",
+    ))
+
+    # Polígono principal
+    fig_radar.add_trace(go.Scatterpolar(
+        r=vals_closed,
+        theta=theta_closed,
+        mode="lines+markers",
+        fill="toself",
+        fillcolor="rgba(99,202,183,0.18)",
+        line=dict(color="#63cab7", width=2),
+        marker=dict(color="#63cab7", size=6),
+        name="Risco",
+        hovertemplate="%{theta}<br>Score: %{r:.0f}/100<extra></extra>",
+    ))
+
+    fig_radar.update_layout(
+        polar=dict(
+            bgcolor="rgba(0,0,0,0)",
+            radialaxis=dict(
+                visible=True,
+                range=[0, 100],
+                showticklabels=True,
+                tickfont=dict(size=9, color="#8b9ab0"),
+                gridcolor="rgba(255,255,255,0.08)",
+                linecolor="rgba(255,255,255,0.08)",
+            ),
+            angularaxis=dict(
+                tickfont=dict(size=9, color="#c8d4e0"),
+                gridcolor="rgba(255,255,255,0.08)",
+                linecolor="rgba(255,255,255,0.08)",
+            ),
+        ),
+        paper_bgcolor="rgba(0,0,0,0)",
+        showlegend=False,
+        margin=dict(t=20, b=20, l=30, r=30),
+        height=340,
+    )
+    st.plotly_chart(fig_radar, use_container_width=True)
+
+# ── RIGHT: Ações Sugeridas ────────────────────────────────────────────────────
+
+SEV_COLOR = {
+    "alerta":   "#ff6b6b",
+    "atencao":  "#ffc850",
+    "positivo": "#63cab7",
+    "info":     "#6395ca",
+}
+SEV_ICON = {
+    "alerta":   "⚠️",
+    "atencao":  "❗",
+    "positivo": "✅",
+    "info":     "ℹ️",
+}
+
+def _action_card(severity: str, title: str, desc: str) -> str:
+    color = SEV_COLOR.get(severity, "#8b9ab0")
+    icon  = SEV_ICON.get(severity, "•")
+    return (
+        f'<div class="action-card" style="border-color:{color};">'
+        f'<div class="action-title">{icon} {title}</div>'
+        f'<div class="action-desc">{desc}</div>'
+        f'</div>'
+    )
+
+actions: list[str] = []
+
+if top1_weight > 20:
+    actions.append(_action_card("atencao",
+        f"Revisar concentração em {top1_ticker}",
+        f"{top1_ticker} representa {_pct(top1_weight)} do portfólio — acima do limite de 20% sugerido para um único ativo."))
+
+if top_sector_pct > 40:
+    actions.append(_action_card("atencao",
+        f"Verificar peso do setor {top_sector}",
+        f"O setor representa {_pct(top_sector_pct)} do portfólio — acima do limite de 40% recomendado."))
+
+if n_efetivo < 6:
+    actions.append(_action_card("alerta",
+        "Avaliar diversificação da carteira",
+        f"N efetivo = {n_efetivo} indica concentração elevada. Considere adicionar ativos descorrelacionados."))
+
+if acoes_pct > 65:
+    actions.append(_action_card("info",
+        "Perfil agressivo — considerar rebalanceamento",
+        f"Ações representam {_pct(acoes_pct)} do portfólio. Avaliar alocação em renda fixa ou Tesouro para equilíbrio."))
+
+if renda_conservadora > 60:
+    actions.append(_action_card("info",
+        "Considerar aumentar exposição em renda variável",
+        f"Renda fixa + Tesouro somam {_pct(renda_conservadora)}. Dependendo do perfil, pode haver espaço para renda variável."))
+
+if dy_carteira > 5:
+    actions.append(_action_card("positivo",
+        "Dividendos representam retorno relevante",
+        f"DY histórico de {_pct(dy_carteira)} — monitorar calendário de pagamentos e sustentabilidade dos proventos."))
+
+if fii_pct > 0 and fii_pct < 5:
+    actions.append(_action_card("info",
+        "FIIs com peso pequeno — possível oportunidade de reforço",
+        f"FIIs representam apenas {_pct(fii_pct)}. Para renda mensal e diversificação imobiliária, considere ampliar."))
+
+# Sempre exibida
+actions.append(_action_card("info",
+    "Acompanhe os fundamentos dos ativos com maior peso",
+    "Revise regularmente os resultados trimestrais, payout e perspectivas dos ativos de maior participação."))
+
+actions_html = "".join(actions[:6])
+
+with col_actions:
+    st.markdown("**✅ Ações Sugeridas**")
+    st.markdown(actions_html, unsafe_allow_html=True)
+
+st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# SECTION 4 — Fluxo de Renda
+# ──────────────────────────────────────────────────────────────────────────────
+
+st.markdown("### 💰 Fluxo de Renda")
+
+ano_atual = datetime.now().year
+
+if df_inc.empty or renda_total == 0:
+    st.info("Nenhum provento registrado ainda. Os dados de renda serão exibidos após o registro de dividendos, JCP ou rendimentos.")
+else:
+    df_inc_copy = df_inc.copy()
+    df_inc_copy["date"] = pd.to_datetime(df_inc_copy["date"], errors="coerce")
+    df_inc_copy = df_inc_copy.dropna(subset=["date"])
+    df_inc_copy["month"] = df_inc_copy["date"].dt.to_period("M")
+    monthly = df_inc_copy.groupby("month")["amount"].sum().reset_index()
+    monthly["month_str"] = monthly["month"].astype(str)
+    monthly["month_dt"]  = pd.to_datetime(monthly["month_str"])
+    monthly = monthly.sort_values("month_dt")
+
+    fig_income = go.Figure()
+    fig_income.add_trace(go.Bar(
+        x=monthly["month_dt"],
+        y=monthly["amount"],
+        marker_color="#ffc850",
+        hovertemplate="%{x|%b/%Y}<br>R$ %{y:,.2f}<extra></extra>",
+    ))
+    fig_income.update_layout(
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(t=10, b=10, l=0, r=0),
+        xaxis=dict(showgrid=False, color="#8b9ab0", tickformat="%b/%y"),
+        yaxis=dict(showgrid=True, gridcolor="rgba(255,255,255,0.05)", color="#8b9ab0",
+                   tickprefix="R$ ", tickformat=",.0f"),
+        showlegend=False,
+        height=260,
+    )
+    st.plotly_chart(fig_income, use_container_width=True)
+
+    # Stat cards abaixo do gráfico
+    renda_ano_atual = float(
+        df_inc_copy[df_inc_copy["date"].dt.year == ano_atual]["amount"].sum()
+    )
+    # Média mensal (últimos 12 meses)
+    cutoff_12m = pd.Timestamp.now() - pd.DateOffset(months=12)
+    monthly_last12 = monthly[monthly["month_dt"] >= cutoff_12m]["amount"]
+    media_mensal  = float(monthly_last12.mean()) if not monthly_last12.empty else 0.0
+    projecao_12m  = media_mensal * 12
+
+    st.markdown(f"""
+    <div class="income-grid">
+      <div class="income-card">
+        <div class="income-label">Renda Anual {ano_atual}</div>
+        <div class="income-value">{_brs(renda_ano_atual)}</div>
+      </div>
+      <div class="income-card">
+        <div class="income-label">Média Mensal (12m)</div>
+        <div class="income-value">{_brs(media_mensal)}</div>
+      </div>
+      <div class="income-card">
+        <div class="income-label">Projeção Próximos 12m</div>
+        <div class="income-value">{_brs(projecao_12m)}</div>
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# SECTION 5 — Cenário Macroeconômico
+# ──────────────────────────────────────────────────────────────────────────────
+
+st.markdown("### 🌐 Cenário Macroeconômico")
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def _fetch_macro() -> dict:
+    result: dict = {}
+
+    # SELIC
+    try:
+        r = requests.get(
+            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/ultimos/1?formato=json",
+            timeout=8)
+        r.raise_for_status()
+        data = r.json()
+        result["selic"] = float(data[0]["valor"].replace(",", "."))
+    except Exception:
+        result["selic"] = None
+
+    # IPCA 12m
+    try:
+        r = requests.get(
+            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.13522/dados/ultimos/1?formato=json",
+            timeout=8)
+        r.raise_for_status()
+        data = r.json()
+        result["ipca"] = float(data[0]["valor"].replace(",", "."))
+    except Exception:
+        result["ipca"] = None
+
+    # CDI 12m
+    try:
+        r = requests.get(
+            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.4391/dados/ultimos/1?formato=json",
+            timeout=8)
+        r.raise_for_status()
+        data = r.json()
+        result["cdi"] = float(data[0]["valor"].replace(",", "."))
+    except Exception:
+        result["cdi"] = None
+
+    # USD/BRL
+    try:
+        r = requests.get(
+            "https://economia.awesomeapi.com.br/json/last/USD-BRL",
+            timeout=8)
+        r.raise_for_status()
+        data = r.json()
+        usd = data["USDBRL"]
+        result["usd_brl"]     = float(usd["bid"])
+        result["usd_pct"]     = float(usd["pctChange"])
+    except Exception:
+        result["usd_brl"] = None
+        result["usd_pct"] = None
+
+    # IBOV
+    try:
+        r = requests.get(
+            "https://query1.finance.yahoo.com/v8/finance/chart/%5EBVSP?interval=1d&range=2d",
+            timeout=8,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        r.raise_for_status()
+        data = r.json()
+        meta = data["chart"]["result"][0]["meta"]
+        ibov_price = float(meta["regularMarketPrice"])
+        ibov_prev  = float(meta.get("previousClose") or ibov_price)
+        result["ibov"]     = ibov_price
+        result["ibov_pct"] = ((ibov_price - ibov_prev) / ibov_prev * 100) if ibov_prev else 0.0
+    except Exception:
+        result["ibov"]     = None
+        result["ibov_pct"] = None
+
+    # S&P 500
+    try:
+        r = requests.get(
+            "https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?interval=1d&range=2d",
+            timeout=8,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        r.raise_for_status()
+        data = r.json()
+        meta = data["chart"]["result"][0]["meta"]
+        sp_price = float(meta["regularMarketPrice"])
+        sp_prev  = float(meta.get("previousClose") or sp_price)
+        result["sp500"]     = sp_price
+        result["sp500_pct"] = ((sp_price - sp_prev) / sp_prev * 100) if sp_prev else 0.0
+    except Exception:
+        result["sp500"]     = None
+        result["sp500_pct"] = None
+
+    # IFIX
+    try:
+        r = requests.get(
+            "https://query1.finance.yahoo.com/v8/finance/chart/IFIX.SA?interval=1d&range=2d",
+            timeout=8,
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        r.raise_for_status()
+        data = r.json()
+        res = data["chart"].get("result")
+        if res:
+            meta = res[0]["meta"]
+            ifix_price = float(meta["regularMarketPrice"])
+            ifix_prev  = float(meta.get("previousClose") or ifix_price)
+            result["ifix"]     = ifix_price
+            result["ifix_pct"] = ((ifix_price - ifix_prev) / ifix_prev * 100) if ifix_prev else 0.0
+        else:
+            result["ifix"]     = None
+            result["ifix_pct"] = None
+    except Exception:
+        result["ifix"]     = None
+        result["ifix_pct"] = None
+
+    return result
+
+macro = _fetch_macro()
+
+def _macro_val(v, fmt: str = "{:.2f}%") -> str:
+    if v is None:
+        return "—"
+    try:
+        return fmt.format(float(v))
+    except Exception:
+        return "—"
+
+def _chg_class(v) -> str:
+    if v is None:
+        return "macro-chg-neu"
+    return "macro-chg-pos" if float(v) >= 0 else "macro-chg-neg"
+
+def _chg_str(v) -> str:
+    if v is None:
+        return ""
+    sign = "+" if float(v) >= 0 else ""
+    return f"{sign}{float(v):.2f}%"
+
+cards_macro: list[str] = []
+
+# SELIC
+cards_macro.append(
+    f'<div class="macro-card">'
+    f'<div class="macro-label">SELIC</div>'
+    f'<div class="macro-value">{_macro_val(macro.get("selic"))}</div>'
+    f'<div class="macro-chg-neu">Taxa básica</div>'
+    f'</div>'
+)
+
+# IPCA 12m
+cards_macro.append(
+    f'<div class="macro-card">'
+    f'<div class="macro-label">IPCA 12m</div>'
+    f'<div class="macro-value">{_macro_val(macro.get("ipca"))}</div>'
+    f'<div class="macro-chg-neu">Inflação acum.</div>'
+    f'</div>'
+)
+
+# CDI 12m
+cards_macro.append(
+    f'<div class="macro-card">'
+    f'<div class="macro-label">CDI 12m</div>'
+    f'<div class="macro-value">{_macro_val(macro.get("cdi"))}</div>'
+    f'<div class="macro-chg-neu">Rentab. referência</div>'
+    f'</div>'
+)
+
+# USD/BRL
+usd_val = macro.get("usd_brl")
+usd_pct = macro.get("usd_pct")
+usd_str = f"R$ {_macro_val(usd_val, '{:.4f}')}" if usd_val else "—"
+cards_macro.append(
+    f'<div class="macro-card">'
+    f'<div class="macro-label">USD / BRL</div>'
+    f'<div class="macro-value">{usd_str}</div>'
+    f'<div class="{_chg_class(usd_pct)}">{_chg_str(usd_pct)}</div>'
+    f'</div>'
+)
+
+# IBOV
+ibov_val = macro.get("ibov")
+ibov_pct = macro.get("ibov_pct")
+ibov_str = f"{_br(ibov_val, 0)} pts" if ibov_val else "—"
+cards_macro.append(
+    f'<div class="macro-card">'
+    f'<div class="macro-label">Ibovespa</div>'
+    f'<div class="macro-value">{ibov_str}</div>'
+    f'<div class="{_chg_class(ibov_pct)}">{_chg_str(ibov_pct)}</div>'
+    f'</div>'
+)
+
+# S&P 500
+sp_val = macro.get("sp500")
+sp_pct = macro.get("sp500_pct")
+sp_str = f"{_br(sp_val, 0)} pts" if sp_val else "—"
+cards_macro.append(
+    f'<div class="macro-card">'
+    f'<div class="macro-label">S&P 500</div>'
+    f'<div class="macro-value">{sp_str}</div>'
+    f'<div class="{_chg_class(sp_pct)}">{_chg_str(sp_pct)}</div>'
+    f'</div>'
+)
+
+# IFIX (opcional)
+ifix_val = macro.get("ifix")
+ifix_pct = macro.get("ifix_pct")
+if ifix_val is not None:
+    ifix_str = f"{_br(ifix_val, 0)} pts"
+    cards_macro.append(
+        f'<div class="macro-card">'
+        f'<div class="macro-label">IFIX</div>'
+        f'<div class="macro-value">{ifix_str}</div>'
+        f'<div class="{_chg_class(ifix_pct)}">{_chg_str(ifix_pct)}</div>'
+        f'</div>'
+    )
+
+st.markdown(
+    '<div class="macro-row">' + "".join(cards_macro) + '</div>',
+    unsafe_allow_html=True,
+)
+
+st.markdown(
+    '<div style="font-size:0.68rem;color:#8b9ab0;margin-top:8px;">'
+    'Dados atualizados a cada 30 minutos. Fontes: Banco Central do Brasil, Yahoo Finance, AwesomeAPI.'
+    '</div>',
+    unsafe_allow_html=True,
+)
