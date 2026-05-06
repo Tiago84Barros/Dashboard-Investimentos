@@ -11,6 +11,8 @@ import plotly.express as px
 import requests
 import streamlit as st
 
+from concurrent.futures import ThreadPoolExecutor
+
 from api_client import get_assets, get_incomes, get_portfolio
 
 st.set_page_config(page_title="Carteira", page_icon="💼", layout="wide")
@@ -115,7 +117,12 @@ _TRADEABLE = {"stock", "fii", "etf"}
 
 @st.cache_data(ttl=120)
 def load():
-    return get_portfolio(), get_incomes()
+    # Dispara portfolio, incomes e assets em paralelo
+    with ThreadPoolExecutor(max_workers=3) as ex:
+        f_port = ex.submit(get_portfolio)
+        f_inc  = ex.submit(get_incomes)
+        f_ast  = ex.submit(get_assets)
+    return f_port.result(), f_inc.result(), f_ast.result()
 
 @st.cache_data(ttl=300, show_spinner=False)   # cotações ao vivo — direto no Yahoo Finance (sem passar pelo backend)
 def load_prices(tickers: tuple) -> dict:
@@ -145,7 +152,7 @@ def load_prices(tickers: tuple) -> dict:
 
 with st.spinner("Carregando carteira..."):
     try:
-        portfolio, incomes = load()
+        portfolio, incomes, assets_list = load()
     except Exception as e:
         st.error(f"Erro ao carregar dados: {e}")
         st.stop()
@@ -161,8 +168,7 @@ df_inc = pd.DataFrame(incomes) if incomes else pd.DataFrame()
 
 if not df_inc.empty:
     try:
-        assets_list = get_assets()
-        asset_map = {a["id"]: a["ticker"] for a in assets_list}
+        asset_map = {a["id"]: a["ticker"] for a in (assets_list or [])}
         df_inc["ticker"] = df_inc["asset_id"].map(asset_map)
         renda_por_ticker = df_inc.groupby("ticker")["amount"].sum().to_dict()
     except Exception:

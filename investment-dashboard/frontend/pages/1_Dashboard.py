@@ -13,6 +13,8 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from concurrent.futures import ThreadPoolExecutor
+
 from api_client import get_assets, get_incomes, get_portfolio, get_snapshots
 
 st.set_page_config(page_title="Dashboard", page_icon="📊", layout="wide")
@@ -130,11 +132,13 @@ def _pct(val: float) -> str:
 
 @st.cache_data(ttl=120)
 def _load_all():
-    portfolio = get_portfolio()
-    incomes   = get_incomes()
-    assets    = get_assets()
-    snapshots = get_snapshots()
-    return portfolio, incomes, assets, snapshots
+    # Dispara as 4 chamadas em paralelo — tempo efetivo = a mais lenta (não a soma)
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        f_port = ex.submit(get_portfolio)
+        f_inc  = ex.submit(get_incomes)
+        f_ast  = ex.submit(get_assets)
+        f_snap = ex.submit(get_snapshots)
+    return f_port.result(), f_inc.result(), f_ast.result(), f_snap.result()
 
 _YF_QUOTE_D = "https://query1.finance.yahoo.com/v7/finance/quote"
 _YF_HDRS_D  = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
