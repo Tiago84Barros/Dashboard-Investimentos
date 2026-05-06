@@ -15,7 +15,7 @@ import streamlit as st
 
 from concurrent.futures import ThreadPoolExecutor
 
-from api_client import get_assets, get_incomes, get_portfolio, get_snapshots
+from api_client import get_assets, get_incomes, get_portfolio, get_snapshots, wait_for_backend
 
 st.set_page_config(page_title="Dashboard", page_icon="📊", layout="wide")
 
@@ -168,20 +168,27 @@ def _load_prices(tickers: tuple) -> dict:
 
 st.title("📊 Central de Comando")
 
-_info_cold = st.empty()
-_info_cold.info(
-    "⏳ **Aguardando o servidor...** — Na primeira visita do dia o backend pode levar "
-    "até 30–60 segundos para inicializar. Nas próximas visitas será instantâneo.",
-    icon=None,
-)
+# ── Fase 1: aguarda backend ────────────────────────────────────────────────────
+# Garante que o Railway está acordado ANTES de disparar os requests de dados.
+# Isso evita o 502 Bad Gateway causado pelo cold-start.
+_cold_ph = st.empty()
+_cold_ph.info("⏳ **Aguardando o servidor inicializar...** — Primeira visita do dia pode levar até 60 s.", icon=None)
+with st.spinner("Conectando ao servidor..."):
+    _ready = wait_for_backend(max_seconds=90)
+
+if not _ready:
+    _cold_ph.empty()
+    st.error("⚠️ Servidor não respondeu em 90 segundos. Verifique o status do Railway e recarregue a página.")
+    st.stop()
+
+_cold_ph.empty()
+
+# ── Fase 2: carrega dados (backend garantidamente disponível) ──────────────────
 with st.spinner("Carregando dados..."):
     try:
         portfolio, incomes, assets, snapshots = _load_all()
-        _info_cold.empty()
     except Exception as exc:
-        _info_cold.empty()
-        st.error(f"Não foi possível conectar ao servidor: {exc}")
-        st.info("Certifique-se de que o backend está rodando em http://127.0.0.1:8081")
+        st.error(f"Erro ao carregar dados: {exc}")
         st.stop()
 
 if not portfolio:

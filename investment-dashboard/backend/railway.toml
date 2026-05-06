@@ -4,4 +4,9 @@ builder = "nixpacks"
 [deploy]
 startCommand = "uvicorn app.main:app --host 0.0.0.0 --port $PORT"
 restartPolicyType = "on_failure"
-restartPolicyMaxRetries = 3
+restartPolicyMaxRetries = 10
+
+# Diz ao Railway para só rotear tráfego depois que /api/v1/health retornar 200.
+# Evita que o frontend receba 502 enquanto o processo ainda está inicializando.
+healthcheckPath = "/api/v1/health"
+healthcheckTimeout = 120

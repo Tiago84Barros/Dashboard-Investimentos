@@ -13,7 +13,7 @@ import streamlit as st
 
 from concurrent.futures import ThreadPoolExecutor
 
-from api_client import get_assets, get_incomes, get_portfolio
+from api_client import get_assets, get_incomes, get_portfolio, wait_for_backend
 
 st.set_page_config(page_title="Carteira", page_icon="💼", layout="wide")
 
@@ -150,18 +150,24 @@ def load_prices(tickers: tuple) -> dict:
     except Exception:
         return {}
 
-_info_cold = st.empty()
-_info_cold.info(
-    "⏳ **Aguardando o servidor...** — Na primeira visita do dia o backend pode levar "
-    "até 30–60 segundos para inicializar. Nas próximas visitas será instantâneo.",
-    icon=None,
-)
+# ── Fase 1: aguarda backend ────────────────────────────────────────────────────
+_cold_ph = st.empty()
+_cold_ph.info("⏳ **Aguardando o servidor inicializar...** — Primeira visita do dia pode levar até 60 s.", icon=None)
+with st.spinner("Conectando ao servidor..."):
+    _ready = wait_for_backend(max_seconds=90)
+
+if not _ready:
+    _cold_ph.empty()
+    st.error("⚠️ Servidor não respondeu em 90 segundos. Verifique o status do Railway e recarregue a página.")
+    st.stop()
+
+_cold_ph.empty()
+
+# ── Fase 2: carrega dados (backend garantidamente disponível) ──────────────────
 with st.spinner("Carregando carteira..."):
     try:
         portfolio, incomes, assets_list = load()
-        _info_cold.empty()   # remove o aviso assim que carregar
     except Exception as e:
-        _info_cold.empty()
         st.error(f"Erro ao carregar dados: {e}")
         st.stop()
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import time
 import threading
 from typing import Optional
 
@@ -10,18 +11,11 @@ from urllib3.util.retry import Retry
 
 API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8081/api/v1")
 
-# ── Timeout ────────────────────────────────────────────────────────────────────
-# (connect_timeout, read_timeout) — Railway cold-start pode levar 25-30 s
-_TIMEOUT = (6, 45)
-
-# ── Session com retry automático ───────────────────────────────────────────────
-# Railway retorna 502 imediatamente enquanto o processo ainda está iniciando.
-# 6 tentativas com backoff 2x cobrem até ~62 s de cold-start:
-#   wait: 2s → 4s → 8s → 16s → 32s  (total acumulado ≈ 62 s)
+# ── Session com retry para erros transitórios (não cold-start) ─────────────────
 _retry = Retry(
-    total=6,
-    backoff_factor=2,
-    status_forcelist=[502, 503, 504],
+    total=3,
+    backoff_factor=1,
+    status_forcelist=[429, 500, 503, 504],   # 502 tratado via wait_for_backend()
     allowed_methods=["GET", "POST", "DELETE"],
     raise_on_status=False,
 )
@@ -30,19 +24,51 @@ _session = requests.Session()
 _session.mount("http://",  _adapter)
 _session.mount("https://", _adapter)
 
+# Timeout normal (backend já está acordado)
+_TIMEOUT = (6, 30)
+
 
 # ── Warm-up proativo ──────────────────────────────────────────────────────────
-# Assim que este módulo é importado (no início de qualquer página), dispara
-# uma requisição ao /health em background para acordar o Railway antes que o
-# usuário precise dos dados reais. Reduz o cold-start percebido.
+# Pinga /health em background assim que o módulo é importado, para começar a
+# acordar o Railway enquanto a página ainda está renderizando o layout.
 def _warmup() -> None:
     try:
         requests.get(f"{API_BASE}/health", timeout=60)
     except Exception:
         pass
 
-_warmup_thread = threading.Thread(target=_warmup, daemon=True)
-_warmup_thread.start()
+threading.Thread(target=_warmup, daemon=True).start()
+
+
+# ── Aguarda o backend ficar disponível ────────────────────────────────────────
+
+def wait_for_backend(max_seconds: int = 90) -> bool:
+    """
+    Faz ping no /health até receber 200 ou esgotar o tempo limite.
+    Retorna True se o backend estiver disponível, False caso contrário.
+
+    Uso típico nas páginas:
+        ok = wait_for_backend()
+        if not ok:
+            st.error("Servidor indisponível. Recarregue a página.")
+            st.stop()
+    """
+    deadline = time.time() + max_seconds
+    attempt  = 0
+    while time.time() < deadline:
+        attempt += 1
+        try:
+            r = requests.get(f"{API_BASE}/health", timeout=8)
+            if r.status_code == 200:
+                return True
+        except Exception:
+            pass
+        remaining = deadline - time.time()
+        if remaining <= 0:
+            break
+        sleep_time = min(3, remaining)
+        time.sleep(sleep_time)
+    return False
 
 
 # ── Helpers HTTP ───────────────────────────────────────────────────────────────

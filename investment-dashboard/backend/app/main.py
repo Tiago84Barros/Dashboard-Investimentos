@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -13,12 +14,25 @@ from app.db.session import engine
 import app.db.models  # noqa: F401 — garante que todos os modelos são registrados no metadata
 
 setup_logging()
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
-    seed_institutions()
+    # Startup resiliente: nunca deixa o processo crashar por falha temporária no DB.
+    # Sem isso, Railway restarta 3x e depois desiste → 502 permanente.
+    try:
+        Base.metadata.create_all(bind=engine)
+        logger.info("Database schema verified/created.")
+    except Exception as exc:
+        logger.error("Could not create DB schema at startup (will retry on first request): %s", exc)
+
+    try:
+        seed_institutions()
+        logger.info("Institutions seeded.")
+    except Exception as exc:
+        logger.error("Could not seed institutions at startup: %s", exc)
+
     yield
 
 
