@@ -6,6 +6,7 @@ from app.db.deps import get_db
 from app.db.models.xp_position import XPPosition
 from app.schemas.portfolio import PortfolioPosition
 from app.services.portfolio_service import build_portfolio_positions
+from app.services.price_service import TRADEABLE_TYPES, fetch_b3_prices
 
 router = APIRouter(prefix="/portfolio", tags=["portfolio"])
 
@@ -55,3 +56,26 @@ def get_snapshots(db: Session = Depends(get_db)) -> list[dict]:
         }
 
     return sorted(by_date.values(), key=lambda x: x["report_date"])
+
+
+@router.get("/live-prices")
+def get_live_prices(db: Session = Depends(get_db)) -> dict:
+    """
+    Retorna cotações em tempo real do Yahoo Finance para todos os ativos
+    negociáveis (stock / fii / etf) da carteira atual.
+
+    Resposta:
+        {
+          "BBAS3": {"price": 23.50, "change_pct": -0.85, "prev_close": 23.70},
+          "MXRF11": {"price": 10.12, "change_pct": 0.20, "prev_close": 10.10},
+          ...
+        }
+    Retorna {} se o Yahoo Finance estiver indisponível.
+    """
+    positions = build_portfolio_positions(db)
+    tickers = [
+        p["ticker"]
+        for p in positions
+        if p.get("asset_type") in TRADEABLE_TYPES
+    ]
+    return fetch_b3_prices(tickers)

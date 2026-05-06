@@ -13,7 +13,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from api_client import get_assets, get_incomes, get_portfolio, get_snapshots
+from api_client import get_assets, get_incomes, get_live_prices, get_portfolio, get_snapshots
 
 st.set_page_config(page_title="Dashboard", page_icon="📊", layout="wide")
 
@@ -130,11 +130,15 @@ def _pct(val: float) -> str:
 
 @st.cache_data(ttl=120)
 def _load_all():
-    portfolio  = get_portfolio()
-    incomes    = get_incomes()
-    assets     = get_assets()
-    snapshots  = get_snapshots()
+    portfolio = get_portfolio()
+    incomes   = get_incomes()
+    assets    = get_assets()
+    snapshots = get_snapshots()
     return portfolio, incomes, assets, snapshots
+
+@st.cache_data(ttl=300, show_spinner=False)   # cotações ao vivo — cache 5 min
+def _load_prices():
+    return get_live_prices()
 
 st.title("📊 Central de Comando")
 
@@ -155,15 +159,23 @@ df = df[df["quantity"] > 0].copy()
 
 # ── Métricas base ──────────────────────────────────────────────────────────────
 
-df["gross_cost"]    = pd.to_numeric(df["gross_cost"],    errors="coerce").fillna(0.0)
-df["market_value"]  = pd.to_numeric(df["market_value"],  errors="coerce").fillna(0.0)
-df["quantity"]      = pd.to_numeric(df["quantity"],      errors="coerce").fillna(0.0)
-df["avg_price"]     = pd.to_numeric(df["avg_price"],     errors="coerce").fillna(0.0)
+df["gross_cost"]   = pd.to_numeric(df["gross_cost"],   errors="coerce").fillna(0.0)
+df["market_value"] = pd.to_numeric(df["market_value"], errors="coerce").fillna(0.0)
+df["quantity"]     = pd.to_numeric(df["quantity"],     errors="coerce").fillna(0.0)
+df["avg_price"]    = pd.to_numeric(df["avg_price"],    errors="coerce").fillna(0.0)
+
+# ── Aplica cotações ao vivo (stock/fii/etf) ───────────────────────────────────
+live_prices = _load_prices()   # {ticker: {price, change_pct, prev_close}}
+for idx, row in df.iterrows():
+    t = row["ticker"]
+    if t in live_prices and live_prices[t].get("price"):
+        p = float(live_prices[t]["price"])
+        df.at[idx, "market_value"] = p * float(row["quantity"])
 
 total_cost   = float(df["gross_cost"].sum())
 total_market = float(df["market_value"].sum())
 
-# Se market_value for irrelevante, usa custo como patrimônio
+# Se market_value ainda for irrelevante (sem live data), usa custo como patrimônio
 patrimonio = total_market if total_market > 0.1 * total_cost else total_cost
 
 resultado_abs = total_market - total_cost

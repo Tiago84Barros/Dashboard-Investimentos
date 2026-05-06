@@ -33,6 +33,15 @@ def get_snapshots() -> list[dict]:
     return _get("/portfolio/snapshots")
 
 
+def get_live_prices() -> dict:
+    """Cotações em tempo real do Yahoo Finance para ativos da B3 (stock/fii/etf).
+    Retorna {} se indisponível."""
+    try:
+        return _get("/portfolio/live-prices")
+    except Exception:
+        return {}
+
+
 def get_institutions() -> list[dict]:
     return _get("/institutions")
 

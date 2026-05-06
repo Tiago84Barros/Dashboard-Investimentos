@@ -11,7 +11,7 @@ import plotly.express as px
 import requests
 import streamlit as st
 
-from api_client import API_BASE, get_assets, get_incomes, get_portfolio
+from api_client import API_BASE, get_assets, get_incomes, get_live_prices, get_portfolio
 
 st.set_page_config(page_title="Carteira", page_icon="💼", layout="wide")
 
@@ -155,6 +155,10 @@ st.divider()
 def load():
     return get_portfolio(), get_incomes()
 
+@st.cache_data(ttl=300, show_spinner=False)   # cotações ao vivo — cache 5 min
+def load_prices():
+    return get_live_prices()
+
 with st.spinner("Carregando carteira..."):
     try:
         portfolio, incomes = load()
@@ -187,17 +191,37 @@ df["renda_recebida"] = df["ticker"].map(renda_por_ticker).fillna(0.0)
 total = df["gross_cost"].sum()
 df["peso"] = df["gross_cost"] / total * 100
 
-# Valorização de mercado: (market_value - gross_cost) / gross_cost * 100
-# Disponível apenas para ativos vindos de snapshot XP
+# ── Preços ao vivo (Yahoo Finance) ────────────────────────────────────────────
+prices = load_prices()   # {ticker: {price, change_pct, prev_close}}
+
 if "market_value" not in df.columns:
     df["market_value"] = 0.0
 df["market_value"] = pd.to_numeric(df["market_value"], errors="coerce").fillna(0.0)
+
+# Aplica preço ao vivo para ativos negociáveis (stock/fii/etf)
+df["live_price"]     = 0.0
+df["change_pct_day"] = 0.0
+df["has_live"]       = False
+
+for idx, row in df.iterrows():
+    t = row["ticker"]
+    if t in prices and prices[t].get("price"):
+        p = float(prices[t]["price"])
+        df.at[idx, "live_price"]     = p
+        df.at[idx, "change_pct_day"] = float(prices[t].get("change_pct") or 0.0)
+        df.at[idx, "market_value"]   = p * float(row["quantity"])
+        df.at[idx, "has_live"]       = True
+
+# Resultado total (mercado vs custo investido)
 df["valorizacao_pct"] = 0.0
 mask_mv = df["market_value"] > 0
 df.loc[mask_mv, "valorizacao_pct"] = (
     (df.loc[mask_mv, "market_value"] - df.loc[mask_mv, "gross_cost"])
     / df.loc[mask_mv, "gross_cost"] * 100
 )
+
+# Flag de live price disponível
+has_live_data = bool(prices)
 
 # Retorno sobre custo: renda recebida / custo investido * 100
 df["retorno_custo"] = (df["renda_recebida"] / df["gross_cost"] * 100).where(
@@ -314,25 +338,26 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
     ticker_raw  = str(row["ticker"])
     ticker_esc  = _html.escape(ticker_raw)
     name_raw    = str(row.get("asset_name") or ticker_raw)
-    # Nome truncado (máx 40 chars)
     name_disp   = name_raw[:40] + "…" if len(name_raw) > 40 else name_raw
     name_esc    = _html.escape(name_disp)
     atype       = str(row.get("asset_type") or "stock")
 
-    gross_cost     = _safe(row.get("gross_cost"))
-    market_value   = _safe(row.get("market_value"))
-    qty            = _safe(row.get("quantity"))
-    avg_price      = _safe(row.get("avg_price"))
-    renda_recebida = _safe(row.get("renda_recebida"))
-    retorno_custo  = _safe(row.get("retorno_custo"))
-    valorizacao    = _safe(row.get("valorizacao_pct"))
-    peso           = gross_cost / total_patrimonio * 100 if total_patrimonio > 0 else 0.0
+    gross_cost      = _safe(row.get("gross_cost"))
+    market_value    = _safe(row.get("market_value"))
+    qty             = _safe(row.get("quantity"))
+    avg_price       = _safe(row.get("avg_price"))
+    renda_recebida  = _safe(row.get("renda_recebida"))
+    retorno_custo   = _safe(row.get("retorno_custo"))
+    valorizacao     = _safe(row.get("valorizacao_pct"))
+    live_price      = _safe(row.get("live_price"))
+    change_pct_day  = _safe(row.get("change_pct_day"))
+    has_live        = bool(row.get("has_live", False))
+    peso            = gross_cost / total_patrimonio * 100 if total_patrimonio > 0 else 0.0
 
     _, badge_cls, _ = TYPE_CONFIG.get(atype, ("Outro", "badge-outro", "#8b9ab0"))
     badge_label = BADGE_LABELS.get(atype, "Outro")
 
-    # Para ações e FII/ETF em bolsa usa logo + fallback com iniciais do ticker
-    # Para renda fixa e tesouro usa placeholder com iniciais do tipo
+    # Logo
     tid = ticker_raw.replace(" ", "_")
     if atype in ("stock", "fii", "etf"):
         logo_tag = (
@@ -345,33 +370,49 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
         initials = {"tesouro": "TD", "renda_fixa": "RF"}.get(atype, ticker_raw[:2])
         logo_tag = f'<div class="company-logo-placeholder">{initials}</div>'
 
-    qty_str  = f"{_br(qty, 0)}" if qty >= 1 and qty == int(qty) else f"{_br(qty, 4)}"
-    avg_str  = _brs(avg_price) if avg_price > 0 else "—"
+    qty_str = f"{_br(qty, 0)}" if qty >= 1 and qty == int(qty) else f"{_br(qty, 4)}"
+    avg_str = _brs(avg_price) if avg_price > 0 else "—"
 
-    # Valorização: verde/vermelho/cinza
-    if market_value > 0:
-        if valorizacao > 0.01:
-            var_cls  = "val-green"
-            var_str  = f"▲ {_br(valorizacao)}%"
-        elif valorizacao < -0.01:
-            var_cls  = "val-red"
-            var_str  = f"▼ {_br(abs(valorizacao))}%"
+    # ── Preço atual (ao vivo para bolsa, snapshot para outros) ────────────────
+    if has_live and live_price > 0:
+        price_str   = _brs(live_price)
+        price_label = "Preço atual 🟢"
+    elif avg_price > 0:
+        price_str   = _brs(avg_price)
+        price_label = "Preço médio"
+    else:
+        price_str   = "—"
+        price_label = "Preço médio"
+
+    # ── Variação do dia (só para ativos ao vivo) ──────────────────────────────
+    if has_live:
+        if change_pct_day > 0.01:
+            day_cls = "val-green";  day_str = f"▲ {_br(change_pct_day)}%"
+        elif change_pct_day < -0.01:
+            day_cls = "val-red";    day_str = f"▼ {_br(abs(change_pct_day))}%"
         else:
-            var_cls  = "val-zero"
-            var_str  = f"{_br(valorizacao)}%"
-        mktval_str = _brs(market_value, 0)
+            day_cls = "val-zero";   day_str = f"{_br(change_pct_day)}%"
+        day_row = (
+            f'<div class="company-row"><span class="company-key">Variação hoje</span>'
+            f'<span class="{day_cls}">{day_str}</span></div>'
+        )
     else:
-        var_cls    = "val-zero"
-        var_str    = "— sem dados"
-        mktval_str = "—"
+        day_row = ""   # Tesouro/RF não têm variação diária de bolsa
 
-    # Retorno sobre custo: verde/vermelho
-    if retorno_custo > 0.001:
-        roc_cls = "val-green"
-    elif retorno_custo < -0.001:
-        roc_cls = "val-red"
+    # ── Valor de mercado e resultado total ────────────────────────────────────
+    if market_value > 0:
+        mktval_str = _brs(market_value, 0)
+        if valorizacao > 0.01:
+            var_cls = "val-green"; var_str = f"▲ {_br(valorizacao)}%"
+        elif valorizacao < -0.01:
+            var_cls = "val-red";   var_str = f"▼ {_br(abs(valorizacao))}%"
+        else:
+            var_cls = "val-zero";  var_str = f"{_br(valorizacao)}%"
     else:
-        roc_cls = "val-zero"
+        mktval_str = "—"; var_cls = "val-zero"; var_str = "— sem dados"
+
+    # ── Retorno sobre custo ───────────────────────────────────────────────────
+    roc_cls = "val-green" if retorno_custo > 0.001 else ("val-red" if retorno_custo < -0.001 else "val-zero")
 
     return (
         f'<div class="company-card">'
@@ -385,13 +426,14 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
         f'<span class="company-val">{_br(peso)}%</span></div>'
         f'<div class="company-row"><span class="company-key">Quantidade</span>'
         f'<span class="company-val">{qty_str}</span></div>'
-        f'<div class="company-row"><span class="company-key">Preço médio</span>'
-        f'<span class="company-val">{avg_str}</span></div>'
+        f'<div class="company-row"><span class="company-key">{price_label}</span>'
+        f'<span class="company-val">{price_str}</span></div>'
+        f'{day_row}'
         f'<div class="company-row"><span class="company-key">Custo investido</span>'
         f'<span class="company-val">{_brs(gross_cost, 0)}</span></div>'
         f'<div class="company-row"><span class="company-key">Valor de mercado</span>'
         f'<span class="{var_cls}">{mktval_str}</span></div>'
-        f'<div class="company-row"><span class="company-key">Variação</span>'
+        f'<div class="company-row"><span class="company-key">Resultado total</span>'
         f'<span class="{var_cls}">{var_str}</span></div>'
         f'<div class="company-row"><span class="company-key">Renda recebida</span>'
         f'<span class="company-div">{_brs(renda_recebida)}</span></div>'
