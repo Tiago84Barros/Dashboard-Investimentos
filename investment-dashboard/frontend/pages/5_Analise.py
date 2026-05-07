@@ -426,6 +426,122 @@ def _batch_fiis(tickers: tuple[str, ...]) -> dict[str, dict]:
         return {t: f.result() for f, t in [(f, futures[f]) for f in futures]}
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# CLASSIFICAÇÃO DE FIIs
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# Converte o campo "Segmento" do Fundamentus para categoria padronizada
+_FUND_SEGMENTO_TO_TIPO: dict[str, str] = {
+    # Papel
+    "Papéis":                   "Papel",
+    "Papel":                    "Papel",
+    "CRI":                      "Papel",
+    "Recebíveis":               "Papel",
+    "Títulos e Val. Mob.":      "Papel",
+    "Títulos":                  "Papel",
+    # Tijolo — Logística
+    "Logística":                "Tijolo · Logística",
+    "Industrial":               "Tijolo · Logística",
+    "Industrial/Logístico":     "Tijolo · Logística",
+    "Galpões":                  "Tijolo · Logística",
+    # Tijolo — Escritórios
+    "Lajes Corporativas":       "Tijolo · Escritórios",
+    "Escritórios":              "Tijolo · Escritórios",
+    "Comercial":                "Tijolo · Escritórios",
+    "Outros":                   "Tijolo · Escritórios",
+    # Shopping
+    "Shoppings":                "Shopping",
+    "Shopping":                 "Shopping",
+    "Shopping / Varejo":        "Shopping",
+    "Varejo":                   "Shopping",
+    # Fundo de Fundos
+    "Fundo de Fundos":          "Fundo de Fundos",
+    "FoF":                      "Fundo de Fundos",
+    # Híbrido
+    "Híbrido":                  "Híbrido",
+    "Diversificado":            "Híbrido",
+    # Residencial
+    "Residencial":              "Residencial",
+    "Imóveis Residenciais":     "Residencial",
+    # Hospital / Saúde
+    "Hospital":                 "Hospital",
+    "Saúde":                    "Hospital",
+    "Hospitalar":               "Hospital",
+    # Hotel
+    "Hotel":                    "Hotel",
+    "Hotelaria":                "Hotel",
+    # Agro / Rural
+    "Agro":                     "Agro",
+    "Rural":                    "Agro",
+    "Agronegócio":              "Agro",
+    # Educação
+    "Educação":                 "Educação",
+    "Educacional":              "Educação",
+}
+
+# Mapa estático por ticker (fallback quando segmento não disponível)
+FII_TIPO_MAP: dict[str, str] = {
+    # Papel
+    "MXRF11": "Papel", "KNCR11": "Papel", "KNIP11": "Papel",
+    "HGCR11": "Papel", "RECR11": "Papel", "IRDM11": "Papel",
+    "VRTA11": "Papel", "CVBI11": "Papel", "BCRI11": "Papel",
+    "VGIR11": "Papel", "KNHY11": "Papel", "RBRY11": "Papel",
+    "RBRR11": "Papel", "RZTR11": "Papel", "XPCI11": "Papel",
+    "MCCI11": "Papel", "BARI11": "Papel", "CPTS11": "Papel",
+    "DEVA11": "Papel", "VGHF11": "Papel", "GCRI11": "Papel",
+    "HABT11": "Papel", "SNHD11": "Papel", "HBCR11": "Papel",
+    # Tijolo — Logística
+    "HGLG11": "Tijolo · Logística", "BTLG11": "Tijolo · Logística",
+    "XPLG11": "Tijolo · Logística", "GGRC11": "Tijolo · Logística",
+    "TRXF11": "Tijolo · Logística", "BRCO11": "Tijolo · Logística",
+    "LVBI11": "Tijolo · Logística", "GTWR11": "Tijolo · Logística",
+    "PATL11": "Tijolo · Logística", "GLOG11": "Tijolo · Logística",
+    "CNES11": "Tijolo · Logística", "LGCP11": "Tijolo · Logística",
+    "VILG11": "Tijolo · Logística", "HLOG11": "Tijolo · Logística",
+    "GARE11": "Tijolo · Logística", "GALG11": "Tijolo · Logística",
+    # Tijolo — Escritórios
+    "BRCR11": "Tijolo · Escritórios", "RECT11": "Tijolo · Escritórios",
+    "PVBI11": "Tijolo · Escritórios", "HGPO11": "Tijolo · Escritórios",
+    "RCRB11": "Tijolo · Escritórios", "TGAR11": "Tijolo · Escritórios",
+    "JSRE11": "Tijolo · Escritórios", "VPSI11": "Tijolo · Escritórios",
+    "VINO11": "Tijolo · Escritórios", "BLMR11": "Tijolo · Escritórios",
+    "RSPD11": "Tijolo · Escritórios",
+    # Shopping
+    "VISC11": "Shopping", "XPML11": "Shopping", "MALL11": "Shopping",
+    "HSML11": "Shopping", "HGRU11": "Shopping", "FIGS11": "Shopping",
+    "ABCP11": "Shopping", "PQDP11": "Shopping", "JRDM11": "Shopping",
+    "ATSA11": "Shopping", "BRIP11": "Shopping", "FLRP11": "Shopping",
+    "EDGA11": "Shopping",
+    # Fundo de Fundos
+    "BCFF11": "Fundo de Fundos", "BPFF11": "Fundo de Fundos",
+    "RFOF11": "Fundo de Fundos", "KFOF11": "Fundo de Fundos",
+    "OUFF11": "Fundo de Fundos", "MGFF11": "Fundo de Fundos",
+    "HFOF11": "Fundo de Fundos", "RBRF11": "Fundo de Fundos",
+    "CXCE11B": "Fundo de Fundos", "FIXX11": "Fundo de Fundos",
+    # Híbrido
+    "KNRI11": "Híbrido", "FLMA11": "Híbrido", "RBGS11": "Híbrido",
+    # Hospital / Saúde
+    "HCTR11": "Hospital", "NSLU11": "Hospital",
+    "HUSC11": "Hospital", "ALZR11": "Hospital", "SARE11": "Hospital",
+    # Hotel
+    "HTMX11": "Hotel", "MAXR11": "Hotel",
+    # Agro / Rural
+    "SNAG11": "Agro", "RURA11": "Agro", "TERA11": "Agro",
+    # Residencial
+    "RBVO11": "Residencial", "URPR11": "Residencial",
+    # Educação
+    "RBED11": "Educação",
+}
+
+
+def _get_fii_tipo(ticker: str, segmento: str = "") -> str:
+    """Retorna o subtipo do FII — prioriza segmento Fundamentus, depois mapa estático."""
+    if segmento and segmento != "—":
+        for key, tipo in _FUND_SEGMENTO_TO_TIPO.items():
+            if key.lower() in segmento.lower():
+                return tipo
+    return FII_TIPO_MAP.get(ticker.upper().strip(), "")
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # YFINANCE — preços e histórico
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -903,13 +1019,18 @@ def _fii_card(row: pd.Series, fd: dict,
     ult_rend  = fd.get("ult_rendimento")
     data_rend = fd.get("data_rendimento", "")
     liq       = fd.get("liq_diaria")
-    segmento  = fd.get("segmento") or row.get("sector") or "—"
+    segmento_raw = fd.get("segmento") or row.get("sector") or ""
+    segmento  = segmento_raw or "—"
+
+    # Subtipo do FII (Papel / Tijolo / Shopping / etc.)
+    fii_tipo  = _get_fii_tipo(ticker, segmento_raw)
 
     # YoC histórico pela renda registrada
     yoc = (renda_recebida / gross_cost * 100) if (renda_recebida > 0 and gross_cost > 0) else None
 
     # Chips
     chips = []
+    if fii_tipo:                                    chips.append(_chip(fii_tipo, "purple"))
     if pvp and pvp < _THR["fii_pvp_desconto"]:    chips.append(_chip("P/VP descontado", "green"))
     if pvp and pvp > _THR["fii_pvp_premium"]:     chips.append(_chip("P/VP com prêmio", "yellow"))
     if vac is not None and vac > _THR["fii_vacancia_alta"]: chips.append(_chip(f"Vacância {vac:.0f}%", "red"))
@@ -951,6 +1072,9 @@ def _fii_card(row: pd.Series, fd: dict,
         rows += R("Renda total recebida", _brs(renda_recebida, 0), "fund-val-pos")
 
     rows += S("Ocupação e Diversificação  (Fundamentus)")
+    if fii_tipo:
+        rows += R("Tipo de FII", fii_tipo, "fund-val-pos")
+    rows += R("Segmento", segmento)
     if vac is not None:
         rows += R("Vacância Média", f"{vac:.1f}%",
                   "fund-val-neg" if vac > _THR["fii_vacancia_alta"] else
@@ -966,7 +1090,6 @@ def _fii_card(row: pd.Series, fd: dict,
         rows += R("Patrimônio Líq.", _fmt_big(patrim))
     if liq:
         rows += R("Liq. Diária", _fmt_big(liq))
-    rows += R("Segmento", segmento)
 
     rows += S("Variação de Preço  (yfinance)")
     rows += R("Var. no Mês",   f"{vm_mes:+.1f}%" if vm_mes else "—",

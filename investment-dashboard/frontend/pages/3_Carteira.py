@@ -363,6 +363,72 @@ BADGE_LABELS = {
     "tesouro": "Tesouro", "renda_fixa": "Renda Fixa",
 }
 
+# ── Mapa de tipo de FII ────────────────────────────────────────────────────────
+FII_TIPO_MAP: dict[str, str] = {
+    # Papel (CRI/CRA/Debentures)
+    "MXRF11": "Papel", "KNCR11": "Papel", "KNIP11": "Papel",
+    "HGCR11": "Papel", "RECR11": "Papel", "IRDM11": "Papel",
+    "VRTA11": "Papel", "CVBI11": "Papel", "BCRI11": "Papel",
+    "VGIR11": "Papel", "KNHY11": "Papel", "RBRY11": "Papel",
+    "RBRR11": "Papel", "RZTR11": "Papel", "XPCI11": "Papel",
+    "MCCI11": "Papel", "BARI11": "Papel", "CPTS11": "Papel",
+    "DEVA11": "Papel", "VGHF11": "Papel", "GCRI11": "Papel",
+    "HABT11": "Papel", "SNHD11": "Papel", "HBCR11": "Papel",
+    "NCHB11": "Papel", "RBCO11": "Papel", "VGRI11": "Papel",
+    # Tijolo — Logística
+    "HGLG11": "Tijolo · Logística", "BTLG11": "Tijolo · Logística",
+    "XPLG11": "Tijolo · Logística", "GGRC11": "Tijolo · Logística",
+    "TRXF11": "Tijolo · Logística", "BRCO11": "Tijolo · Logística",
+    "LVBI11": "Tijolo · Logística", "GTWR11": "Tijolo · Logística",
+    "PATL11": "Tijolo · Logística", "GLOG11": "Tijolo · Logística",
+    "CNES11": "Tijolo · Logística", "LGCP11": "Tijolo · Logística",
+    "VILG11": "Tijolo · Logística", "HLOG11": "Tijolo · Logística",
+    "GARE11": "Tijolo · Logística", "GALG11": "Tijolo · Logística",
+    "RLOG11": "Tijolo · Logística", "XPIN11": "Tijolo · Logística",
+    # Tijolo — Escritórios / Lajes Corporativas
+    "BRCR11": "Tijolo · Escritórios", "RECT11": "Tijolo · Escritórios",
+    "PVBI11": "Tijolo · Escritórios", "HGPO11": "Tijolo · Escritórios",
+    "RCRB11": "Tijolo · Escritórios", "TGAR11": "Tijolo · Escritórios",
+    "JSRE11": "Tijolo · Escritórios", "VPSI11": "Tijolo · Escritórios",
+    "HGBS11": "Tijolo · Escritórios", "VINO11": "Tijolo · Escritórios",
+    "BTRA11": "Tijolo · Escritórios", "BLMR11": "Tijolo · Escritórios",
+    "RSPD11": "Tijolo · Escritórios",
+    # Shopping
+    "VISC11": "Shopping", "XPML11": "Shopping", "MALL11": "Shopping",
+    "HSML11": "Shopping", "HGRU11": "Shopping", "FIGS11": "Shopping",
+    "ABCP11": "Shopping", "PQDP11": "Shopping", "JRDM11": "Shopping",
+    "ATSA11": "Shopping", "BRIP11": "Shopping", "FLRP11": "Shopping",
+    "EDGA11": "Shopping",
+    # Fundo de Fundos
+    "BCFF11": "Fundo de Fundos", "BPFF11": "Fundo de Fundos",
+    "RFOF11": "Fundo de Fundos", "KFOF11": "Fundo de Fundos",
+    "OUFF11": "Fundo de Fundos", "MGFF11": "Fundo de Fundos",
+    "HFOF11": "Fundo de Fundos", "RBRF11": "Fundo de Fundos",
+    "CXCE11B": "Fundo de Fundos", "CXCI11": "Fundo de Fundos",
+    "FIXX11": "Fundo de Fundos",
+    # Híbrido
+    "KNRI11": "Híbrido", "FLMA11": "Híbrido",
+    "HGFF11": "Híbrido", "RBGS11": "Híbrido",
+    # Hospital / Saúde
+    "HCTR11": "Hospital", "NSLU11": "Hospital",
+    "HUSC11": "Hospital", "ALZR11": "Hospital",
+    "SARE11": "Hospital",
+    # Hotel
+    "HTMX11": "Hotel", "MAXR11": "Hotel",
+    # Agro / Rural
+    "SNAG11": "Agro", "RURA11": "Agro",
+    "TERA11": "Agro", "FIIB11": "Agro",
+    # Residencial
+    "RBVO11": "Residencial", "URPR11": "Residencial",
+    # Educação
+    "RBED11": "Educação",
+}
+
+
+def _get_fii_tipo(ticker: str) -> str:
+    """Retorna o subtipo do FII (Papel, Shopping, etc.) ou string vazia."""
+    return FII_TIPO_MAP.get(ticker.upper().strip(), "")
+
 def _safe(val, default=0.0) -> float:
     try:
         v = float(val)
@@ -372,11 +438,22 @@ def _safe(val, default=0.0) -> float:
 
 def _card(row: pd.Series, total_patrimonio: float) -> str:
     ticker_raw  = str(row["ticker"])
-    ticker_esc  = _html.escape(ticker_raw)
     name_raw    = str(row.get("asset_name") or ticker_raw)
     name_disp   = name_raw[:40] + "…" if len(name_raw) > 40 else name_raw
     name_esc    = _html.escape(name_disp)
     atype       = str(row.get("asset_type") or "stock")
+
+    # Para renda_fixa, extrai o tipo do produto do asset_name ("CRI — Emissor" → "CRI")
+    # em vez de exibir o código CETIP bruto ("4606422UNA")
+    if atype == "renda_fixa":
+        parts = name_raw.replace(" - ", " — ").split(" — ")
+        ticker_disp = parts[0].strip()
+        if not ticker_disp or len(ticker_disp) > 20:
+            ticker_disp = "Renda Fixa"
+    else:
+        ticker_disp = ticker_raw
+
+    ticker_esc  = _html.escape(ticker_disp)
 
     gross_cost      = _safe(row.get("gross_cost"))
     market_value    = _safe(row.get("market_value"))
@@ -392,6 +469,14 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
 
     _, badge_cls, _ = TYPE_CONFIG.get(atype, ("Outro", "badge-outro", "#8b9ab0"))
     badge_label = BADGE_LABELS.get(atype, "Outro")
+
+    # Subtipo para FIIs
+    fii_tipo = _get_fii_tipo(ticker_raw) if atype == "fii" else ""
+    fii_tipo_badge = (
+        f'<span style="font-size:0.55rem;font-weight:600;color:#b763ca;'
+        f'background:rgba(183,99,202,.13);padding:2px 7px;border-radius:8px;'
+        f'margin-left:5px;vertical-align:middle;">{_html.escape(fii_tipo)}</span>'
+    ) if fii_tipo else ""
 
     # Logo
     tid = ticker_raw.replace(" ", "_")
@@ -465,7 +550,7 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
         f'<div class="company-name">{name_esc}</div>'
         f'<div class="company-ticker">{ticker_esc}</div>'
         f'</div></div>'
-        f'<span class="company-type-badge {badge_cls}">{badge_label}</span>'
+        f'<span class="company-type-badge {badge_cls}">{badge_label}</span>{fii_tipo_badge}'
         f'<div class="company-row"><span class="company-key">Peso na carteira</span>'
         f'<span class="company-val">{_br(peso)}%</span></div>'
         f'<div class="company-row"><span class="company-key">Quantidade</span>'
