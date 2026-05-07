@@ -789,7 +789,7 @@ def _fetch_macro() -> dict:
     except Exception:
         result["cdi"] = None
 
-    # USD/BRL
+    # USD/BRL — AwesomeAPI com fallback Yahoo Finance
     try:
         r = requests.get(
             "https://economia.awesomeapi.com.br/json/last/USD-BRL",
@@ -797,11 +797,24 @@ def _fetch_macro() -> dict:
         r.raise_for_status()
         data = r.json()
         usd = data["USDBRL"]
-        result["usd_brl"]     = float(usd["bid"])
-        result["usd_pct"]     = float(usd["pctChange"])
+        result["usd_brl"] = float(usd["bid"])
+        result["usd_pct"] = float(usd["pctChange"])
     except Exception:
-        result["usd_brl"] = None
-        result["usd_pct"] = None
+        try:
+            r = requests.get(
+                "https://query1.finance.yahoo.com/v8/finance/chart/USDBRL=X?interval=1d&range=2d",
+                timeout=8,
+                headers={"User-Agent": "Mozilla/5.0"},
+            )
+            r.raise_for_status()
+            meta = r.json()["chart"]["result"][0]["meta"]
+            usd_price = float(meta["regularMarketPrice"])
+            usd_prev  = float(meta.get("previousClose") or usd_price)
+            result["usd_brl"] = usd_price
+            result["usd_pct"] = ((usd_price - usd_prev) / usd_prev * 100) if usd_prev else 0.0
+        except Exception:
+            result["usd_brl"] = None
+            result["usd_pct"] = None
 
     # IBOV
     try:
@@ -1037,12 +1050,10 @@ def _make_pie(labels, values, colors=None) -> go.Figure:
     )
     return fig
 
-# ── Linha 1: pizza fixa (por tipo) | pizza dinâmica (seletor) ─────────────────
+# ── Pizza: Distribuição por tipo de investimento ───────────────────────────────
 
-_col_fixed, _col_dyn = st.columns(2)
-
-# ── Esquerda: Por tipo de investimento (sempre visível) ───────────────────────
-with _col_fixed:
+_col_pie, _col_gap = st.columns([1, 1])
+with _col_pie:
     st.markdown("**Por tipo de investimento**")
     _df_tipo = df.copy()
     _df_tipo["tipo"] = _df_tipo["asset_type"].map(_TIPO_LABELS).fillna("Outros")
@@ -1057,57 +1068,3 @@ with _col_fixed:
         _make_pie(_tipo_dist["tipo"].tolist(), _tipo_dist["gross_cost"].tolist(), _tipo_colors_list),
         use_container_width=True,
     )
-
-# ── Direita: seletor + gráfico dinâmico ──────────────────────────────────────
-with _col_dyn:
-    _detail_opt = st.selectbox(
-        "Detalhar por",
-        ["Setores de Ações", "Tipos de FII", "Renda Fixa / Tesouro"],
-        key="pie_detail",
-        label_visibility="collapsed",
-    )
-
-    if _detail_opt == "Setores de Ações":
-        st.markdown("**Distribuição setorial — Ações**")
-        _df_seg = df[df["asset_type"] == "stock"].copy()
-        _group_col = "sector"
-        _empty_msg = "Nenhuma ação na carteira."
-
-    elif _detail_opt == "Tipos de FII":
-        st.markdown("**Tipos de FII**")
-        _df_seg = df[df["asset_type"] == "fii"].copy()
-        _group_col = "sector"   # o campo sector carrega o segmento do FII
-        _empty_msg = "Nenhum FII na carteira."
-
-    else:
-        st.markdown("**Renda Fixa e Tesouro Direto**")
-        _df_seg = df[df["asset_type"].isin(["renda_fixa", "tesouro"])].copy()
-        # Usa asset_type como categoria quando não há sector diferenciado
-        _df_seg["sector"] = _df_seg.apply(
-            lambda r: _TIPO_LABELS.get(r["asset_type"], r["asset_type"])
-            if not str(r.get("sector") or "").strip()
-            else r["sector"],
-            axis=1,
-        )
-        _group_col = "sector"
-        _empty_msg = "Nenhum ativo de renda fixa ou tesouro na carteira."
-
-    if _df_seg.empty:
-        st.info(_empty_msg)
-    else:
-        _df_seg[_group_col] = (
-            _df_seg[_group_col]
-            .fillna("Outros")
-            .replace("", "Outros")
-            .astype(str)
-        )
-        _seg_dist = (
-            _df_seg.groupby(_group_col)["gross_cost"].sum()
-                   .reset_index()
-                   .query("gross_cost > 0")
-                   .sort_values("gross_cost", ascending=False)
-        )
-        st.plotly_chart(
-            _make_pie(_seg_dist[_group_col].tolist(), _seg_dist["gross_cost"].tolist()),
-            use_container_width=True,
-        )
