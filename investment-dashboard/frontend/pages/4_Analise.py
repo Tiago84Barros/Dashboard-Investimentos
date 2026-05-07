@@ -1426,11 +1426,20 @@ with tab1:
     st.divider()
     rc1, rc2, rc3 = st.columns(3)
     df_ranked = df[mask_mv].copy()
+
+    def _disp_label(r: pd.Series, maxlen: int = 22) -> str:
+        """Para ações/FII/ETF usa o ticker; para os demais usa asset_name truncado."""
+        atype = str(r.get("asset_type", ""))
+        if atype in ("stock", "fii", "etf"):
+            return str(r["ticker"])
+        name = str(r.get("asset_name") or r["ticker"])
+        return name if len(name) <= maxlen else name[:maxlen - 1] + "…"
+
     with rc1:
         st.markdown("**🏆 Maior Valorização**")
         for _, r in df_ranked.nlargest(5, "valorizacao_pct").iterrows():
             st.markdown(
-                f"**{r['ticker']}** &nbsp;"
+                f"**{_disp_label(r)}** &nbsp;"
                 f"<span style='color:#63cab7;font-weight:700'>▲ {r['valorizacao_pct']:.1f}%</span>&nbsp;"
                 f"<span style='color:#8b9ab0;font-size:.78rem'>{_brs(r['gross_cost'],0)}</span>",
                 unsafe_allow_html=True)
@@ -1438,7 +1447,7 @@ with tab1:
         st.markdown("**📉 Maior Queda**")
         for _, r in df_ranked.nsmallest(5, "valorizacao_pct").iterrows():
             st.markdown(
-                f"**{r['ticker']}** &nbsp;"
+                f"**{_disp_label(r)}** &nbsp;"
                 f"<span style='color:#ff6b6b;font-weight:700'>▼ {abs(r['valorizacao_pct']):.1f}%</span>&nbsp;"
                 f"<span style='color:#8b9ab0;font-size:.78rem'>{_brs(r['gross_cost'],0)}</span>",
                 unsafe_allow_html=True)
@@ -1447,7 +1456,7 @@ with tab1:
         for _, r in df.nlargest(5, "peso").iterrows():
             cor = "#ffc850" if r["peso"] > 10 else "#e8edf5"
             st.markdown(
-                f"**{r['ticker']}** &nbsp;"
+                f"**{_disp_label(r)}** &nbsp;"
                 f"<span style='color:{cor};font-weight:700'>{r['peso']:.1f}%</span>&nbsp;"
                 f"<span style='color:#8b9ab0;font-size:.78rem'>{_brs(r['gross_cost'],0)}</span>",
                 unsafe_allow_html=True)
