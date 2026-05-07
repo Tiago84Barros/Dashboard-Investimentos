@@ -1105,20 +1105,13 @@ else:
             showgrid=False,
             color="#8b9ab0",
             tickformat="%b/%y",
-            tickfont=dict(size=11),
-            linecolor="rgba(255,255,255,0.08)",
-            showline=True,
-            zeroline=False,
         ),
         yaxis=dict(
             showgrid=True,
             gridcolor="rgba(255,255,255,0.05)",
-            gridwidth=1,
             color="#8b9ab0",
-            tickfont=dict(size=11),
             tickprefix=_y_prefix,
             zeroline=False,
-            title=None,
         ),
         legend=dict(
             orientation="h",
@@ -1127,16 +1120,9 @@ else:
             xanchor="center",
             font=dict(size=11, color="#c8d4e0"),
             bgcolor="rgba(0,0,0,0)",
-            itemgap=20,
         ),
         height=430,
         hovermode="x unified",
-        hoverlabel=dict(
-            bgcolor="rgba(18,28,48,0.95)",
-            font=dict(size=12, color="#e8edf5"),
-            bordercolor="rgba(255,255,255,0.15)",
-            namelength=-1,
-        ),
     )
 
     st.plotly_chart(_fig_perf, use_container_width=True)
