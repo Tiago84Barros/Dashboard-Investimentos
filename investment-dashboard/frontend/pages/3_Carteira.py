@@ -450,6 +450,14 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
     # ── Retorno sobre custo ───────────────────────────────────────────────────
     roc_cls = "val-green" if retorno_custo > 0.001 else ("val-red" if retorno_custo < -0.001 else "val-zero")
 
+    # Linha de preço médio — só aparece separada quando há preço ao vivo
+    avg_row = ""
+    if has_live and avg_price > 0:
+        avg_row = (
+            f'<div class="company-row"><span class="company-key">Preço médio</span>'
+            f'<span class="company-val">{avg_str}</span></div>'
+        )
+
     return (
         f'<div class="company-card">'
         f'<div class="company-header">{logo_tag}'
@@ -464,6 +472,7 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
         f'<span class="company-val">{qty_str}</span></div>'
         f'<div class="company-row"><span class="company-key">{price_label}</span>'
         f'<span class="company-val">{price_str}</span></div>'
+        f'{avg_row}'
         f'{day_row}'
         f'<div class="company-row"><span class="company-key">Custo investido</span>'
         f'<span class="company-val">{_brs(gross_cost, 0)}</span></div>'
