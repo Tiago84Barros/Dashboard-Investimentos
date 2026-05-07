@@ -1,5 +1,5 @@
 """
-1_Dashboard.py — Central de Comando
+1_Dashboard.py — Dashboard
 Visão executiva: KPIs, estado da carteira, desempenho vs indicadores,
 radar de risco, ações sugeridas e cenário macroeconômico.
 """
@@ -295,7 +295,7 @@ def _segment_vals(df_s: pd.DataFrame, segment: str) -> list:
     return out
 
 
-st.title("📊 Central de Comando")
+st.title("📊 Dashboard")
 
 # ── Fase 1: aguarda backend ────────────────────────────────────────────────────
 # Garante que o Railway está acordado ANTES de disparar os requests de dados.
