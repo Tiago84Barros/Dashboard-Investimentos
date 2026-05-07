@@ -965,193 +965,136 @@ st.markdown(
 st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
 
 # ──────────────────────────────────────────────────────────────────────────────
-# SECTION 5 — Performance do Portfólio
+# SECTION 5 — Distribuição do Portfólio
 # ──────────────────────────────────────────────────────────────────────────────
 
-st.markdown("""
-<div style="margin-bottom:18px;">
-  <div style="font-size:1.15rem;font-weight:700;color:#e8edf5;letter-spacing:-0.01em;">
-    📊 Performance do Portfólio
-  </div>
-  <div style="font-size:0.80rem;color:#8b9ab0;margin-top:4px;">
-    Evolução histórica do portfólio comparada com benchmarks de mercado
-  </div>
-</div>
-""", unsafe_allow_html=True)
+st.markdown("### 🥧 Distribuição do Portfólio")
 
-# Mapa: label amigável → chave interna de _segment_vals
-_PERF_SEG_MAP = {
-    "Tudo":       "Total",
-    "Ações":      "Ações",
-    "FII":        "FIIs",
-    "ETF":        "ETFs",
-    "Renda Fixa": "Renda Fixa + TD",
+# ── Paletas e mapeamentos ─────────────────────────────────────────────────────
+
+_TIPO_LABELS = {
+    "stock":      "Ações",
+    "fii":        "FII",
+    "etf":        "ETF",
+    "tesouro":    "Tesouro Direto",
+    "renda_fixa": "Renda Fixa",
+}
+_TIPO_COLORS = {
+    "Ações":          "#4C9BE8",
+    "FII":            "#E84C9B",
+    "ETF":            "#F5A623",
+    "Tesouro Direto": "#2ECC71",
+    "Renda Fixa":     "#A855F7",
 }
 
-# Cores por benchmark (harmônicas com o dark theme)
-_BENCH_COLORS = {
-    "IBOV":    "#ffc850",
-    "CDI":     "#6395ca",
-    "IFIX":    "#b763ca",
-    "S&P 500": "#ca9663",
-    "Nasdaq":  "#ca6363",
-    "IPCA":    "#63ca96",
-    "SELIC":   "#c8d4e0",
-}
+# Paleta para gráfico dinâmico (até 12 fatias)
+_PALETTE = [
+    "#4C9BE8","#E84C9B","#F5A623","#2ECC71","#A855F7",
+    "#E8C94C","#4CE8D8","#E8714C","#4CE878","#C84CE8",
+    "#E84C4C","#4C78E8",
+]
 
-if not snapshots or len(snapshots) < 2:
-    st.info(
-        "São necessários ao menos **2 snapshots** para exibir a evolução do portfólio. "
-        "Importe mais relatórios XP na página **Importações**."
-    )
-else:
-    # ── Prepara dataframe ─────────────────────────────────────────────────────
-    _df_perf = pd.DataFrame(snapshots)
-    _df_perf["report_date"] = pd.to_datetime(_df_perf["report_date"], errors="coerce")
-    _df_perf = (
-        _df_perf.dropna(subset=["report_date"])
-                .sort_values("report_date")
-                .reset_index(drop=True)
-    )
-    _df_perf["total_market"]   = pd.to_numeric(_df_perf.get("total_market",   0), errors="coerce").fillna(0.0)
-    _df_perf["total_invested"] = pd.to_numeric(_df_perf.get("total_invested", 0), errors="coerce").fillna(0.0)
-    _perf_dates_iso = tuple(_df_perf["report_date"].dt.strftime("%Y-%m-%d").tolist())
-    _perf_dates_ts  = list(_df_perf["report_date"])
-
-    # ── Controles ─────────────────────────────────────────────────────────────
-    _pc1, _pc2, _pc3 = st.columns([3, 3, 6])
-
-    with _pc1:
-        _perf_view = st.radio(
-            "Visualização",
-            ["Variação %", "Patrimônio R$"],
-            horizontal=True,
-            key="perf_view",
-        )
-
-    with _pc2:
-        _perf_seg = st.selectbox(
-            "Segmento da carteira",
-            list(_PERF_SEG_MAP.keys()),
-            key="perf_seg",
-        )
-
-    with _pc3:
-        _perf_bench = st.multiselect(
-            "Benchmarks para comparação (máx 4)",
-            list(_BENCH_COLORS.keys()),
-            default=["IBOV", "CDI"],
-            max_selections=4,
-            key="perf_bench",
-            placeholder="Selecione benchmarks...",
-        )
-
-    # ── Série do portfólio ────────────────────────────────────────────────────
-    _seg_key   = _PERF_SEG_MAP.get(_perf_seg, "Total")
-    _port_raw  = _segment_vals(_df_perf, _seg_key)
-    _show_pct  = (_perf_view == "Variação %")
-    _port_plot = _normalize100(_port_raw) if _show_pct else _port_raw
-    _y_prefix  = ""     if _show_pct else "R$ "
-    _y_fmt     = ".1f"  if _show_pct else ",.0f"
-
-    # ── Dados de benchmarks (cacheado 1 h) ────────────────────────────────────
-    _idx_perf = _load_index_series(_perf_dates_iso)
-
-    # ── Gráfico premium ───────────────────────────────────────────────────────
-    _fig_perf = go.Figure()
-
-    # Linha de referência em 100 (apenas modo %)
-    if _show_pct:
-        _fig_perf.add_hline(
-            y=100,
-            line_dash="dash",
-            line_color="rgba(255,255,255,0.12)",
-            line_width=1,
-        )
-
-    # Área do portfólio
-    _fig_perf.add_trace(go.Scatter(
-        x=_perf_dates_ts,
-        y=_port_plot,
-        name=f"Portfólio — {_perf_seg}",
-        mode="lines+markers",
-        line=dict(color="#63cab7", width=2.5, shape="spline", smoothing=0.7),
+def _make_pie(labels, values, colors=None) -> go.Figure:
+    """Cria um gráfico de pizza donut padronizado."""
+    fig = go.Figure(go.Pie(
+        labels=labels,
+        values=values,
+        hole=0.42,
         marker=dict(
-            size=6,
-            color="#63cab7",
-            line=dict(width=1.5, color="rgba(18,28,42,0.9)"),
+            colors=colors or _PALETTE[:len(labels)],
+            line=dict(color="rgba(0,0,0,0.3)", width=1.5),
         ),
-        fill="tozeroy" if not _show_pct else "none",
-        fillcolor="rgba(99,202,183,0.07)",
-        hovertemplate=(
-            "<b>%{x|%d/%m/%Y}</b><br>"
-            f"Portfólio ({_perf_seg}): {_y_prefix}%{{y:{_y_fmt}}}"
-            "<extra></extra>"
-        ),
+        textinfo="percent",
+        textfont=dict(size=12, color="#e8edf5"),
+        hovertemplate="<b>%{label}</b><br>R$ %{value:,.0f}<br>%{percent}<extra></extra>",
+        sort=True,
+        direction="clockwise",
     ))
-
-    # Linhas dos benchmarks
-    for _bname in _perf_bench:
-        if _bname not in _idx_perf:
-            continue
-        _bvals  = _normalize100(_idx_perf[_bname]) if _show_pct else _idx_perf[_bname]
-        _bcolor = _BENCH_COLORS.get(_bname, "#8b9ab0")
-        _fig_perf.add_trace(go.Scatter(
-            x=_perf_dates_ts,
-            y=_bvals,
-            name=_bname,
-            mode="lines",
-            line=dict(color=_bcolor, width=1.8, shape="spline", smoothing=0.6, dash="dot"),
-            opacity=0.88,
-            hovertemplate=(
-                "<b>%{x|%d/%m/%Y}</b><br>"
-                f"{_bname}: {_y_prefix}%{{y:{_y_fmt}}}"
-                "<extra></extra>"
-            ),
-        ))
-
-    _fig_perf.update_layout(
+    fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(t=16, b=48, l=0, r=0),
-        xaxis=dict(
-            showgrid=False,
-            color="#8b9ab0",
-            tickformat="%b/%y",
-        ),
-        yaxis=dict(
-            showgrid=True,
-            gridcolor="rgba(255,255,255,0.05)",
-            color="#8b9ab0",
-            tickprefix=_y_prefix,
-            zeroline=False,
-        ),
+        margin=dict(t=10, b=10, l=10, r=10),
+        height=320,
         legend=dict(
-            orientation="h",
-            y=-0.18,
-            x=0.5,
-            xanchor="center",
+            orientation="v",
+            x=1.02, y=0.5,
             font=dict(size=11, color="#c8d4e0"),
             bgcolor="rgba(0,0,0,0)",
         ),
-        height=430,
-        hovermode="x unified",
+        showlegend=True,
+    )
+    return fig
+
+# ── Linha 1: pizza fixa (por tipo) | pizza dinâmica (seletor) ─────────────────
+
+_col_fixed, _col_dyn = st.columns(2)
+
+# ── Esquerda: Por tipo de investimento (sempre visível) ───────────────────────
+with _col_fixed:
+    st.markdown("**Por tipo de investimento**")
+    _df_tipo = df.copy()
+    _df_tipo["tipo"] = _df_tipo["asset_type"].map(_TIPO_LABELS).fillna("Outros")
+    _tipo_dist = (
+        _df_tipo.groupby("tipo")["gross_cost"].sum()
+                .reset_index()
+                .query("gross_cost > 0")
+                .sort_values("gross_cost", ascending=False)
+    )
+    _tipo_colors_list = [_TIPO_COLORS.get(t, "#8b9ab0") for t in _tipo_dist["tipo"]]
+    st.plotly_chart(
+        _make_pie(_tipo_dist["tipo"].tolist(), _tipo_dist["gross_cost"].tolist(), _tipo_colors_list),
+        use_container_width=True,
     )
 
-    st.plotly_chart(_fig_perf, use_container_width=True)
+# ── Direita: seletor + gráfico dinâmico ──────────────────────────────────────
+with _col_dyn:
+    _detail_opt = st.selectbox(
+        "Detalhar por",
+        ["Setores de Ações", "Tipos de FII", "Renda Fixa / Tesouro"],
+        key="pie_detail",
+        label_visibility="collapsed",
+    )
 
-    # Nota de rodapé + aviso de benchmarks sem dados
-    _bench_missing = [b for b in _perf_bench if b not in _idx_perf]
-    _footer = (
-        "Base 100 no 1º snapshot. "
-        "Fontes: Yahoo Finance (IBOV, IFIX, S&P 500, Nasdaq) · BCB (CDI, IPCA, SELIC). "
-        "Atualizado a cada hora."
-    )
-    if _bench_missing:
-        _footer += f"  ⚠ Sem dados: {', '.join(_bench_missing)}."
-    st.markdown(
-        f'<div style="text-align:center;font-size:0.68rem;color:#8b9ab0;margin-top:-8px;">'
-        f'{_footer}'
-        f'</div>',
-        unsafe_allow_html=True,
-    )
+    if _detail_opt == "Setores de Ações":
+        st.markdown("**Distribuição setorial — Ações**")
+        _df_seg = df[df["asset_type"] == "stock"].copy()
+        _group_col = "sector"
+        _empty_msg = "Nenhuma ação na carteira."
+
+    elif _detail_opt == "Tipos de FII":
+        st.markdown("**Tipos de FII**")
+        _df_seg = df[df["asset_type"] == "fii"].copy()
+        _group_col = "sector"   # o campo sector carrega o segmento do FII
+        _empty_msg = "Nenhum FII na carteira."
+
+    else:
+        st.markdown("**Renda Fixa e Tesouro Direto**")
+        _df_seg = df[df["asset_type"].isin(["renda_fixa", "tesouro"])].copy()
+        # Usa asset_type como categoria quando não há sector diferenciado
+        _df_seg["sector"] = _df_seg.apply(
+            lambda r: _TIPO_LABELS.get(r["asset_type"], r["asset_type"])
+            if not str(r.get("sector") or "").strip()
+            else r["sector"],
+            axis=1,
+        )
+        _group_col = "sector"
+        _empty_msg = "Nenhum ativo de renda fixa ou tesouro na carteira."
+
+    if _df_seg.empty:
+        st.info(_empty_msg)
+    else:
+        _df_seg[_group_col] = (
+            _df_seg[_group_col]
+            .fillna("Outros")
+            .replace("", "Outros")
+            .astype(str)
+        )
+        _seg_dist = (
+            _df_seg.groupby(_group_col)["gross_cost"].sum()
+                   .reset_index()
+                   .query("gross_cost > 0")
+                   .sort_values("gross_cost", ascending=False)
+        )
+        st.plotly_chart(
+            _make_pie(_seg_dist[_group_col].tolist(), _seg_dist["gross_cost"].tolist()),
+            use_container_width=True,
+        )
