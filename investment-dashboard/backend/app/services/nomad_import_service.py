@@ -153,12 +153,16 @@ def _extract_text(pdf_bytes: bytes) -> str:
 
 
 def _is_apex_format(text: str) -> bool:
-    return (
-        "Trade Date" in text
-        and "Settle Date" in text
-        and "Gross Amount" in text
-        and "Apex" in text
-    )
+    """
+    Detecta o formato Apex Clearing.
+    Suporta PDFs antigos ("Gross Amount") e novos (2026, título "Confirmation",
+    colunas "QTY"/"COMM" — sem "Gross Amount" como string isolada).
+    """
+    has_broker  = "Apex" in text or "APEX" in text or "Nomad" in text or "NOMAD" in text
+    has_dates   = "Trade Date" in text and "Settle Date" in text
+    has_action  = "You Bought" in text or "You Sold" in text
+    has_data    = bool(re.search(r"\d{4}-\d{2}-\d{2}\s+\d{4}-\d{2}-\d{2}\s+[A-Z]{2,6}", text))
+    return has_broker and has_dates and (has_action or has_data)
 
 
 def _is_drivewealth_format(text: str) -> bool:
@@ -257,18 +261,20 @@ def _parse_drivewealth(text: str) -> list[dict]:
     lines = text.split("\n")
 
     # Padrão: TICKER  Nome...  [M|C]  [Buy|Sell]  HH:MM:SS PM  qty  price  M/D/YYYY  M/D/YYYY
+    # Qty pode ser negativo em vendas: -35 ou -0.62426206
     row_re = re.compile(
         r"^([A-Z]{2,10})\s+"            # Symbol
         r"(.+?)\s+"                      # Security description (lazy)
         r"(?:M|C)\s+"                   # A/CType
         r"(Buy|Sell)\s+"                # Action
         r"\d+:\d+:\d+\s+(?:AM|PM)\s+"  # Execution Time
-        r"([\d.]+)\s+"                  # Quantity
+        r"(-?[\d.]+)\s+"               # Quantity (negativo em Sells)
         r"([\d.]+)\s+"                  # Price
         r"(\d+/\d+/\d{4})\s+"          # Trade Date
         r"(\d+/\d+/\d{4})"             # Settle Date
     )
-    net_re = re.compile(r"Net Amount\s+\$([\d,]+(?:\.\d+)?)")
+    # Net Amount pode ser negativo em vendas: "$803.74"  ou "($1,767.54)"
+    net_re = re.compile(r"Net Amount\s+(\(?\$?[\d,]+(?:\.\d+)?\)?)")
 
     for i, raw_line in enumerate(lines):
         m = row_re.match(raw_line.strip())
@@ -277,13 +283,17 @@ def _parse_drivewealth(text: str) -> list[dict]:
 
         symbol, desc, action, qty_s, price_s, trade_date_str, _ = m.groups()
         symbol = symbol.upper()
+        qty_abs = abs(_to_float(qty_s))   # qty é negativo em Sells — guardamos absoluto
 
         # Procura Net Amount nas próximas 8 linhas
-        net_usd = _to_float(qty_s) * _to_float(price_s)   # fallback calculado
+        # Formatos: "$803.74"  ou  "($1,767.54)"  (parênteses = negativo para Sells)
+        net_usd = qty_abs * _to_float(price_s)   # fallback calculado
         for j in range(i + 1, min(i + 9, len(lines))):
             nm = net_re.search(lines[j])
             if nm:
-                net_usd = _to_float(nm.group(1))
+                raw = nm.group(1)
+                # Remove "$", "(" e ")" para extrair o valor numérico
+                net_usd = abs(_to_float(raw.replace("(", "").replace(")", "").replace("$", "")))
                 break
 
         # Se houver mais de um lote (fracionário + inteiro) com a mesma date/symbol,
@@ -296,9 +306,9 @@ def _parse_drivewealth(text: str) -> list[dict]:
             "symbol":     symbol,
             "name":       full_name,
             "action":     action.lower(),
-            "quantity":   _to_float(qty_s),
+            "quantity":   qty_abs,
             "price_usd":  _to_float(price_s),
-            "net_usd":    net_usd,
+            "net_usd":    net_usd,           # sempre positivo; action define direção
             "trade_date": _parse_dw_date(trade_date_str),
             "ext_id":     ext_id,
         })
@@ -417,9 +427,9 @@ def parse_nomad_pdf(file_bytes: bytes, filename: str, db: Session) -> dict:
             ptax = ptax_cache[date_key]
             stats["ptax_used"][date_key] = ptax
 
-            # Valores
+            # Valores — net_usd é sempre positivo (absoluto); action define direção
             net_brl = round(trade["net_usd"] * ptax, 2)
-            if net_brl <= 0:
+            if net_brl == 0:
                 stats["skipped"] += 1
                 continue
 
