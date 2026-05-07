@@ -118,16 +118,16 @@ if not df_snap.empty:
             df_tipo, x="data", y="valor", color="tipo",
             labels={"data": "Data", "valor": "R$", "tipo": "Tipo"},
             color_discrete_map=TIPO_COLORS,
-            barmode="group",
+            barmode="stack",
         )
         fig_comp.update_layout(
             margin=dict(t=10, b=10),
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
-            bargap=0.25,
-            bargroupgap=0.05,
+            bargap=0.2,
             yaxis=dict(tickprefix="R$ ", tickformat=",.0f"),
             legend=dict(orientation="h", y=1.05),
+            hovermode="x unified",
         )
         st.plotly_chart(fig_comp, use_container_width=True)
 
