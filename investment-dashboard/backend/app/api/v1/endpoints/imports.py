@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import List
+
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
 
@@ -7,6 +9,7 @@ from app.db.deps import get_db
 from app.services.b3_import_service import parse_b3_movimentacao
 from app.services.b3_negociacao_service import parse_b3_negociacao
 from app.services.xp_import_service import parse_xp_consolidado
+from app.services.nomad_import_service import parse_nomad_pdf
 
 router = APIRouter(prefix="/imports", tags=["imports"])
 
@@ -84,3 +87,46 @@ async def import_xp_consolidado(
         "institution": stats.get("institution", ""),
         "errors": stats.get("errors", []),
     }
+
+
+@router.post("/nomad-pdf")
+async def import_nomad_pdf(
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+) -> dict:
+    """
+    Importa um ou mais PDFs de confirmação de negociação da Nomad.
+    Suporta os formatos Apex Clearing (2026+) e DriveWealth (até 2025).
+    Valores em USD são convertidos para BRL via PTAX histórica do BCB.
+    """
+    totals = {
+        "transactions_imported": 0,
+        "duplicates_skipped":    0,
+        "rows_skipped":          0,
+        "errors":                [],
+        "files_processed":       0,
+        "files_failed":          0,
+        "ptax_rates":            {},
+    }
+
+    for file in files:
+        if not file.filename.lower().endswith(".pdf"):
+            totals["errors"].append(f"{file.filename}: deve ser arquivo .pdf")
+            totals["files_failed"] += 1
+            continue
+
+        content = await file.read()
+        try:
+            stats = parse_nomad_pdf(content, file.filename, db)
+            totals["transactions_imported"] += stats.get("transactions", 0)
+            totals["duplicates_skipped"]    += stats.get("duplicates",   0)
+            totals["rows_skipped"]          += stats.get("skipped",      0)
+            totals["errors"].extend(stats.get("errors", [])[:5])
+            totals["ptax_rates"].update(stats.get("ptax_used", {}))
+            totals["files_processed"] += 1
+        except Exception as e:
+            totals["errors"].append(f"{file.filename}: {e}")
+            totals["files_failed"] += 1
+
+    totals["errors"] = totals["errors"][:20]
+    return {"status": "ok", **totals}

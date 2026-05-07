@@ -159,32 +159,72 @@ def _load_all():
 _TRADEABLE_D = {"stock", "fii", "etf"}
 
 @st.cache_data(ttl=300, show_spinner=False)
-def _load_prices(tickers: tuple) -> dict:
-    """Cotações via yfinance — lida com auth do Yahoo Finance automaticamente."""
-    if not tickers:
+def _load_prices(tickers_br: tuple, tickers_us: tuple) -> dict:
+    """
+    Cotações via yfinance.
+    - tickers_br: ativos da B3 → sufixo .SA, preço em BRL
+    - tickers_us: ETFs internacionais (Nomad) → sem sufixo, preço em USD × PTAX atual
+    Retorna {ticker: {"price": brl_value}}.
+    """
+    if not tickers_br and not tickers_us:
         return {}
     try:
         import yfinance as yf
-        symbols = [f"{t}.SA" for t in tickers]
-        df = yf.download(
-            tickers=" ".join(symbols),
-            period="5d",
-            interval="1d",
-            auto_adjust=True,
-            progress=False,
-        )
-        if df.empty:
-            return {}
-        is_multi = isinstance(df.columns, pd.MultiIndex)
         result: dict = {}
-        for t, sym in zip(tickers, symbols):
+
+        # ── USD/BRL atual (necessário para tickers_us) ─────────────────────
+        usd_brl = 5.70   # fallback
+        if tickers_us:
             try:
-                closes = (df["Close"][sym] if is_multi else df["Close"]).dropna()
-                if len(closes) == 0:
-                    continue
-                result[t] = {"price": float(closes.iloc[-1])}
+                df_fx = yf.download(
+                    "USDBRL=X", period="3d", interval="1d",
+                    auto_adjust=True, progress=False,
+                )
+                if not df_fx.empty:
+                    usd_brl = float(df_fx["Close"].dropna().iloc[-1])
             except Exception:
-                continue
+                pass
+
+        # ── Tickers BR (com .SA) ──────────────────────────────────────────
+        if tickers_br:
+            symbols_br = [f"{t}.SA" for t in tickers_br]
+            try:
+                df_br = yf.download(
+                    " ".join(symbols_br), period="5d", interval="1d",
+                    auto_adjust=True, progress=False,
+                )
+                if not df_br.empty:
+                    is_multi = isinstance(df_br.columns, pd.MultiIndex)
+                    for t, sym in zip(tickers_br, symbols_br):
+                        try:
+                            closes = (df_br["Close"][sym] if is_multi else df_br["Close"]).dropna()
+                            if len(closes):
+                                result[t] = {"price": float(closes.iloc[-1])}
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+
+        # ── Tickers US (sem .SA — convertidos para BRL) ───────────────────
+        if tickers_us:
+            try:
+                df_us = yf.download(
+                    " ".join(tickers_us), period="5d", interval="1d",
+                    auto_adjust=True, progress=False,
+                )
+                if not df_us.empty:
+                    is_multi = isinstance(df_us.columns, pd.MultiIndex)
+                    for t in tickers_us:
+                        try:
+                            closes = (df_us["Close"][t] if is_multi else df_us["Close"]).dropna()
+                            if len(closes):
+                                price_usd = float(closes.iloc[-1])
+                                result[t] = {"price": round(price_usd * usd_brl, 2)}
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+
         return result
     except Exception:
         return {}
@@ -334,12 +374,19 @@ df["market_value"] = pd.to_numeric(df["market_value"], errors="coerce").fillna(0
 df["quantity"]     = pd.to_numeric(df["quantity"],     errors="coerce").fillna(0.0)
 df["avg_price"]    = pd.to_numeric(df["avg_price"],    errors="coerce").fillna(0.0)
 
-# ── Aplica cotações ao vivo (stock/fii/etf) — direto no Yahoo Finance ─────────
-_tickers_d = tuple(sorted(
+# ── Aplica cotações ao vivo (stock/fii/etf) ───────────────────────────────────
+# Separa ativos BR (B3, sufixo .SA) de ativos internacionais (USD, sem .SA)
+_tickers_br = tuple(sorted(
     row["ticker"] for _, row in df.iterrows()
     if row.get("asset_type") in _TRADEABLE_D
+    and row.get("currency", "BRL") != "USD"
 ))
-live_prices = _load_prices(_tickers_d)
+_tickers_us = tuple(sorted(
+    row["ticker"] for _, row in df.iterrows()
+    if row.get("asset_type") in _TRADEABLE_D
+    and row.get("currency", "BRL") == "USD"
+))
+live_prices = _load_prices(_tickers_br, _tickers_us)
 for idx, row in df.iterrows():
     t = row["ticker"]
     if t in live_prices and live_prices[t].get("price"):
@@ -1039,11 +1086,11 @@ def _make_pie(labels, values, colors=None) -> go.Figure:
     fig.update_layout(
         paper_bgcolor="rgba(0,0,0,0)",
         margin=dict(t=10, b=10, l=10, r=10),
-        height=320,
+        height=480,
         legend=dict(
             orientation="v",
             x=1.02, y=0.5,
-            font=dict(size=11, color="#c8d4e0"),
+            font=dict(size=13, color="#c8d4e0"),
             bgcolor="rgba(0,0,0,0)",
         ),
         showlegend=True,
@@ -1052,9 +1099,9 @@ def _make_pie(labels, values, colors=None) -> go.Figure:
 
 # ── Pizza: Distribuição por tipo de investimento ───────────────────────────────
 
-_col_pie, _col_gap = st.columns([1, 1])
+st.markdown("**Por tipo de investimento**")
+_gap1, _col_pie, _gap2 = st.columns([1, 3, 1])
 with _col_pie:
-    st.markdown("**Por tipo de investimento**")
     _df_tipo = df.copy()
     _df_tipo["tipo"] = _df_tipo["asset_type"].map(_TIPO_LABELS).fillna("Outros")
     _tipo_dist = (
