@@ -95,11 +95,11 @@ if not df_snap.empty:
         "renda_fixa": "Renda Fixa",
     }
     TIPO_COLORS = {
-        "Ações":        "#6395ca",
-        "FII":          "#b763ca",
-        "ETF":          "#ca9663",
-        "Tesouro Direto": "#ffc850",
-        "Renda Fixa":   "#63ca96",
+        "Ações":          "#4C9BE8",   # azul vivo
+        "FII":            "#E84C9B",   # rosa/magenta
+        "ETF":            "#F5A623",   # laranja âmbar
+        "Tesouro Direto": "#2ECC71",   # verde esmeralda
+        "Renda Fixa":     "#A855F7",   # roxo intenso
     }
 
     # Explode a coluna by_type em linhas
@@ -118,12 +118,14 @@ if not df_snap.empty:
             df_tipo, x="data", y="valor", color="tipo",
             labels={"data": "Data", "valor": "R$", "tipo": "Tipo"},
             color_discrete_map=TIPO_COLORS,
-            barmode="stack",
+            barmode="group",
         )
         fig_comp.update_layout(
             margin=dict(t=10, b=10),
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
+            bargap=0.25,
+            bargroupgap=0.05,
             yaxis=dict(tickprefix="R$ ", tickformat=",.0f"),
             legend=dict(orientation="h", y=1.05),
         )
