@@ -12,10 +12,22 @@ API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8081/api/v1")
 
 st.set_page_config(page_title="Importações", page_icon="📥", layout="wide")
 
-st.markdown(
-    '<style>[data-testid="stSidebarNav"] li:first-child{display:none!important;}</style>',
-    unsafe_allow_html=True,
-)
+st.markdown("""
+<style>
+[data-testid="stSidebarNav"] li:first-child { display: none !important; }
+[data-testid="stSidebarNav"]::before {
+    content: "Gestão de Portfólio";
+    display: block;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #e8edf5;
+    letter-spacing: 0.03em;
+    padding: 24px 16px 12px 16px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    margin-bottom: 8px;
+}
+</style>
+""", unsafe_allow_html=True)
 
 st.title("📥 Importação de Dados")
 

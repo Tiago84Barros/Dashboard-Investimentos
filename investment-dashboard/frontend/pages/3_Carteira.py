@@ -17,10 +17,22 @@ from api_client import get_assets, get_incomes, get_portfolio, wait_for_backend
 
 st.set_page_config(page_title="Carteira", page_icon="💼", layout="wide")
 
-st.markdown(
-    '<style>[data-testid="stSidebarNav"] li:first-child{display:none!important;}</style>',
-    unsafe_allow_html=True,
-)
+st.markdown("""
+<style>
+[data-testid="stSidebarNav"] li:first-child { display: none !important; }
+[data-testid="stSidebarNav"]::before {
+    content: "Gestão de Portfólio";
+    display: block;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #e8edf5;
+    letter-spacing: 0.03em;
+    padding: 24px 16px 12px 16px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    margin-bottom: 8px;
+}
+</style>
+""", unsafe_allow_html=True)
 
 # ── Formatação numérica brasileira ─────────────────────────────────────────────
 

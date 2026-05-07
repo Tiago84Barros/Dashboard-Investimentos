@@ -17,6 +17,19 @@ st.markdown("""
 /* Oculta o item "app" do sidebar */
 [data-testid="stSidebarNav"] li:first-child { display: none !important; }
 
+/* Título do sidebar */
+[data-testid="stSidebarNav"]::before {
+    content: "Gestão de Portfólio";
+    display: block;
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: #e8edf5;
+    letter-spacing: 0.03em;
+    padding: 24px 16px 12px 16px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    margin-bottom: 8px;
+}
+
 .income-grid { display: flex; gap: 14px; margin: 14px 0; flex-wrap: wrap; }
 .income-card {
     flex: 1; min-width: 140px;
