@@ -97,53 +97,6 @@ if not df_snap.empty:
     )
     st.plotly_chart(fig_pat, use_container_width=True)
 
-    # ── Composição por tipo de ativo ao longo do tempo ─────────────────────────
-    st.markdown("**Composição por Tipo de Ativo**")
-
-    TIPO_LABELS = {
-        "stock":      "Ações",
-        "fii":        "FII",
-        "etf":        "ETF",
-        "tesouro":    "Tesouro Direto",
-        "renda_fixa": "Renda Fixa",
-    }
-    TIPO_COLORS = {
-        "Ações":          "#4C9BE8",   # azul vivo
-        "FII":            "#E84C9B",   # rosa/magenta
-        "ETF":            "#F5A623",   # laranja âmbar
-        "Tesouro Direto": "#2ECC71",   # verde esmeralda
-        "Renda Fixa":     "#A855F7",   # roxo intenso
-    }
-
-    # Explode a coluna by_type em linhas
-    rows_tipo = []
-    for _, row in df_snap.iterrows():
-        for atype, vals in (row.get("by_type") or {}).items():
-            rows_tipo.append({
-                "data":  row["report_date"],
-                "tipo":  TIPO_LABELS.get(atype, atype),
-                "valor": float(vals.get("market") or vals.get("invested") or 0),
-            })
-
-    if rows_tipo:
-        df_tipo = pd.DataFrame(rows_tipo)
-        fig_comp = px.bar(
-            df_tipo, x="data", y="valor", color="tipo",
-            labels={"data": "Data", "valor": "R$", "tipo": "Tipo"},
-            color_discrete_map=TIPO_COLORS,
-            barmode="stack",
-        )
-        fig_comp.update_layout(
-            margin=dict(t=10, b=10),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            bargap=0.2,
-            yaxis=dict(tickprefix="R$ ", tickformat=",.0f"),
-            legend=dict(orientation="h", y=1.05),
-            hovermode="x unified",
-        )
-        st.plotly_chart(fig_comp, use_container_width=True)
-
     # ── Tabela resumo de snapshots ─────────────────────────────────────────────
     with st.expander("Ver tabela de snapshots"):
         df_show = df_snap[["report_date", "total_invested", "total_market"]].copy()
