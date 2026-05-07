@@ -428,13 +428,122 @@ def _batch_stocks(tickers: tuple[str, ...]) -> dict[str, dict]:
         return {t: f.result() for f, t in [(f, futures[f]) for f in futures]}
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _scrape_fii_lista() -> dict[str, dict]:
+    """
+    Scraping da página de resultados de FIIs do Fundamentus (fii_resultado.php).
+    Uma única requisição retorna dados consolidados de todos os FIIs.
+    Campos disponíveis: Segmento, Gestão, Cotação, P/VP, DY, Vacância Média,
+    Qtd de Imóveis, Patrimônio Líq., Liquidez.
+    """
+    try:
+        from bs4 import BeautifulSoup
+        url  = "https://www.fundamentus.com.br/fii_resultado.php"
+        resp = requests.get(url, headers=_FUND_HEADERS, timeout=20)
+        if resp.status_code != 200:
+            return {}
+
+        soup    = BeautifulSoup(resp.content, "lxml")
+        table   = soup.find("table", id="tabelaResultado")
+        if not table:
+            # fallback: maior tabela da página
+            tables = soup.find_all("table")
+            table  = max(tables, key=lambda t: len(t.find_all("tr")), default=None)
+        if not table:
+            return {}
+
+        header_row = table.find("tr")
+        if not header_row:
+            return {}
+        headers = [th.get_text(strip=True) for th in header_row.find_all(["th", "td"])]
+
+        result: dict[str, dict] = {}
+        for row in table.find_all("tr")[1:]:
+            cells = row.find_all("td")
+            if len(cells) < 2:
+                continue
+            ticker = cells[0].get_text(strip=True).upper()
+            if not ticker or len(ticker) < 4:
+                continue
+
+            rd: dict[str, str] = {
+                headers[i]: cells[i].get_text(strip=True)
+                for i in range(min(len(headers), len(cells)))
+            }
+
+            def gv(key: str) -> float | None:
+                """Busca flexível de valor numérico no row_data."""
+                if key in rd:
+                    return _parse_br_number(rd[key])
+                key_n = key.lower().replace(" ", "").replace(".", "")
+                for k, v in rd.items():
+                    if key_n in k.lower().replace(" ", "").replace(".", ""):
+                        return _parse_br_number(v)
+                return None
+
+            cotacao = gv("Cotação")
+            pvp     = gv("P/VP")
+
+            result[ticker] = {
+                "segmento":       rd.get("Segmento", ""),
+                "gestao":         rd.get("Gestão", ""),
+                "cotacao":        cotacao,
+                "pvp":            pvp,
+                "dy":             gv("DY"),
+                "vacancia_media": gv("Vacância Média") or gv("Vacância"),
+                "qtd_imoveis":    gv("Qtd de Imóveis") or gv("Qtd Imóveis") or gv("Nro. Imóveis"),
+                "patrim_liq":     gv("Patrim. Líq") or gv("Valor Patrimonial") or gv("PL"),
+                "liq_diaria":     gv("Liquidez") or gv("Liq. Diária"),
+                # VP/Cota calculado: Cotação ÷ P/VP
+                "vp_cota": (
+                    round(cotacao / pvp, 2)
+                    if cotacao and pvp and pvp > 0 else None
+                ),
+            }
+
+        return result
+    except Exception:
+        return {}
+
+
 def _batch_fiis(tickers: tuple[str, ...]) -> dict[str, dict]:
-    """Busca fundamentais do Fundamentus para vários FIIs em paralelo."""
+    """
+    Busca dados FII do Fundamentus.
+    Estratégia: lista batch (fii_resultado.php) como fonte primária +
+    páginas individuais (fii_detalhes.php) em paralelo para campos extras
+    (ult_rendimento, data_rendimento, qtd_cotistas).
+    """
     if not tickers:
         return {}
+
+    # 1️⃣  Lista consolidada — uma requisição cobre todos os FIIs
+    lista = _scrape_fii_lista()
+
+    # 2️⃣  Páginas individuais em paralelo (para campos extras não na lista)
     with ThreadPoolExecutor(max_workers=6) as ex:
         futures = {ex.submit(_scrape_fii, t): t for t in tickers}
-        return {t: f.result() for f, t in [(f, futures[f]) for f in futures]}
+        individual = {t: f.result() for f, t in [(f, futures[f]) for f in futures]}
+
+    # 3️⃣  Merge: lista tem prioridade para os campos que cobre;
+    #            individual complementa com ult_rendimento etc.
+    result: dict[str, dict] = {}
+    _LISTA_KEYS = {"segmento","gestao","cotacao","pvp","dy",
+                   "vacancia_media","qtd_imoveis","patrim_liq","liq_diaria","vp_cota"}
+    for t in tickers:
+        base = dict(lista.get(t, {}))
+        ind  = dict(individual.get(t, {}))
+        merged: dict = {}
+        # Campos cobertos pela lista → usa lista
+        for k in _LISTA_KEYS:
+            v = base.get(k)
+            merged[k] = v if (v is not None and v != "") else ind.get(k)
+        # Campos só disponíveis no individual
+        for k in ("ult_rendimento", "data_rendimento", "qtd_cotistas",
+                  "vacancia_fisica", "vacancia_financ", "valor_mercado", "_raw"):
+            merged[k] = ind.get(k)
+        result[t] = merged
+
+    return result
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CLASSIFICAÇÃO DE FIIs
