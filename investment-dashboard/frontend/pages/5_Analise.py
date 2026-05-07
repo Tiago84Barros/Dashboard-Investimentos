@@ -319,12 +319,13 @@ def _scrape_stock(ticker: str) -> dict:
             # Rendimento — tenta várias grafias do Fundamentus
             "dy":            g("Div.Yield") or g("Div. Yield") or g("Dividend Yield"),
 
-            # Rentabilidade
+            # Rentabilidade — várias grafias possíveis no Fundamentus
             "roe":           g("ROE"),
             "roic":          g("ROIC"),
-            "marg_bruta":    g("Mrg Bruta"),
-            "marg_ebit":     g("Mrg EBIT"),
-            "marg_liq":      g("Mrg. Líq."),
+            "marg_bruta":    g("Mrg Bruta") or g("Mrg. Bruta") or g("Margem Bruta"),
+            "marg_ebit":     g("Mrg EBIT")  or g("Mrg. EBIT"),
+            "marg_liq":      (g("Mrg. Líq.") or g("Mrg.Líq.") or
+                              g("Mrg Líq")   or g("Margem Líquida") or g("Marg. Líq.")),
             "giro_ativos":   g("Giro Ativos"),
 
             # Endividamento / liquidez
@@ -984,9 +985,9 @@ def _stock_card(row: pd.Series, fd: dict,
     if roic:
         rows += R("ROIC", f"{roic:.1f}%",
                   pct_cls(roic - _THR["stock_roic_baixo"]))
-    if mb:  rows += R("Margem Bruta", f"{mb:.1f}%",  pct_cls(mb))
-    if me:  rows += R("Margem EBIT",  f"{me:.1f}%",  pct_cls(me))
-    if ml:
+    if mb is not None: rows += R("Margem Bruta", f"{mb:.1f}%",  pct_cls(mb))
+    if me is not None: rows += R("Margem EBIT",  f"{me:.1f}%",  pct_cls(me))
+    if ml is not None:
         rows += R("Margem Líq.", f"{ml:.1f}%",
                   "fund-val-neg" if ml < 0 else ("fund-val-warn" if ml < 5 else "fund-val-pos"))
     if cresc_r is not None:
