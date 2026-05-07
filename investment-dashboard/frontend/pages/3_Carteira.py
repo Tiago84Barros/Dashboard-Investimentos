@@ -121,6 +121,7 @@ st.markdown("""
 .badge-rf      { background: rgba(99,202,150,.2);  color: #63ca96; }
 .badge-etf     { background: rgba(202,150,99,.2);  color: #ca9663; }
 .badge-outro   { background: rgba(139,154,176,.2); color: #8b9ab0; }
+.badge-intl    { background: rgba(76,155,232,.2);  color: #4C9BE8; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -140,40 +141,78 @@ def load():
     return f_port.result(), f_inc.result(), f_ast.result()
 
 @st.cache_data(ttl=300, show_spinner=False)
-def load_prices(tickers: tuple) -> dict:
+def load_prices(tickers_br: tuple, tickers_us: tuple) -> dict:
     """
-    Busca cotações via yfinance — lida com auth do Yahoo Finance automaticamente.
+    Busca cotações via yfinance.
+    - tickers_br: ativos da B3 → sufixo .SA, preço em BRL
+    - tickers_us: ETFs internacionais → sem sufixo, preço em USD × PTAX atual
     Retorna {ticker: {price, change_pct}}. Nunca lança exceção.
     """
-    if not tickers:
+    if not tickers_br and not tickers_us:
         return {}
     try:
         import yfinance as yf
-        symbols = [f"{t}.SA" for t in tickers]
-        df = yf.download(
-            tickers=" ".join(symbols),
-            period="5d",
-            interval="1d",
-            auto_adjust=True,
-            progress=False,
-        )
-        if df.empty:
-            return {}
-
         result: dict = {}
-        is_multi = isinstance(df.columns, pd.MultiIndex)
 
-        for t, sym in zip(tickers, symbols):
+        # ── USD/BRL atual (necessário para tickers_us) ─────────────────────
+        usd_brl = 5.70
+        if tickers_us:
             try:
-                closes = (df["Close"][sym] if is_multi else df["Close"]).dropna()
-                if len(closes) == 0:
-                    continue
-                price      = float(closes.iloc[-1])
-                prev_close = float(closes.iloc[-2]) if len(closes) >= 2 else price
-                change_pct = (price - prev_close) / prev_close * 100 if prev_close else 0.0
-                result[t]  = {"price": price, "change_pct": change_pct}
+                df_fx = yf.download("USDBRL=X", period="3d", interval="1d",
+                                    auto_adjust=True, progress=False)
+                if not df_fx.empty:
+                    usd_brl = float(df_fx["Close"].dropna().iloc[-1])
             except Exception:
-                continue
+                pass
+
+        # ── Tickers BR (com .SA) ──────────────────────────────────────────
+        if tickers_br:
+            symbols_br = [f"{t}.SA" for t in tickers_br]
+            try:
+                df_br = yf.download(" ".join(symbols_br), period="5d", interval="1d",
+                                    auto_adjust=True, progress=False)
+                if not df_br.empty:
+                    is_multi = isinstance(df_br.columns, pd.MultiIndex)
+                    for t, sym in zip(tickers_br, symbols_br):
+                        try:
+                            closes = (df_br["Close"][sym] if is_multi else df_br["Close"]).dropna()
+                            if len(closes) == 0:
+                                continue
+                            price = float(closes.iloc[-1])
+                            prev  = float(closes.iloc[-2]) if len(closes) >= 2 else price
+                            chg   = (price - prev) / prev * 100 if prev else 0.0
+                            result[t] = {"price": price, "change_pct": chg}
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+
+        # ── Tickers US (sem .SA — em BRL após conversão) ──────────────────
+        if tickers_us:
+            try:
+                df_us = yf.download(" ".join(tickers_us), period="5d", interval="1d",
+                                    auto_adjust=True, progress=False)
+                if not df_us.empty:
+                    is_multi = isinstance(df_us.columns, pd.MultiIndex)
+                    for t in tickers_us:
+                        try:
+                            closes = (df_us["Close"][t] if is_multi else df_us["Close"]).dropna()
+                            if len(closes) == 0:
+                                continue
+                            price_usd = float(closes.iloc[-1])
+                            prev_usd  = float(closes.iloc[-2]) if len(closes) >= 2 else price_usd
+                            chg       = (price_usd - prev_usd) / prev_usd * 100 if prev_usd else 0.0
+                            result[t] = {
+                                "price":      round(price_usd * usd_brl, 2),
+                                "price_usd":  price_usd,
+                                "usd_brl":    usd_brl,
+                                "change_pct": chg,
+                            }
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+
         return result
     except Exception:
         return {}
@@ -224,11 +263,15 @@ total = df["gross_cost"].sum()
 df["peso"] = df["gross_cost"] / total * 100
 
 # ── Preços ao vivo (Yahoo Finance direto — sem backend) ───────────────────────
-_tradeable_tickers = tuple(sorted(
+_tickers_br = tuple(sorted(
     r["ticker"] for r in portfolio
-    if r.get("asset_type") in _TRADEABLE
+    if r.get("asset_type") in _TRADEABLE and r.get("currency", "BRL") != "USD"
 ))
-prices = load_prices(_tradeable_tickers)   # {ticker: {price, change_pct}}
+_tickers_us = tuple(sorted(
+    r["ticker"] for r in portfolio
+    if r.get("asset_type") in _TRADEABLE and r.get("currency", "BRL") == "USD"
+))
+prices = load_prices(_tickers_br, _tickers_us)   # {ticker: {price, change_pct}}
 
 if "market_value" not in df.columns:
     df["market_value"] = 0.0
@@ -238,6 +281,7 @@ df["market_value"] = pd.to_numeric(df["market_value"], errors="coerce").fillna(0
 df["live_price"]     = 0.0
 df["change_pct_day"] = 0.0
 df["has_live"]       = False
+df["price_usd"]      = 0.0
 
 for idx, row in df.iterrows():
     t = row["ticker"]
@@ -247,6 +291,8 @@ for idx, row in df.iterrows():
         df.at[idx, "change_pct_day"] = float(prices[t].get("change_pct") or 0.0)
         df.at[idx, "market_value"]   = p * float(row["quantity"])
         df.at[idx, "has_live"]       = True
+        if prices[t].get("price_usd"):
+            df.at[idx, "price_usd"] = float(prices[t]["price_usd"])
 
 # Resultado total (mercado vs custo investido)
 df["valorizacao_pct"] = 0.0
@@ -273,7 +319,12 @@ TIPO_LABEL_MAP = {
     "tesouro":    "Tesouro Direto",
     "renda_fixa": "Renda Fixa",
 }
-df["tipo_label"] = df["asset_type"].map(lambda x: TIPO_LABEL_MAP.get(x, "Outros"))
+# Para ETFs internacionais (USD), mostramos label diferente
+def _tipo_label(row) -> str:
+    if row.get("asset_type") == "etf" and row.get("currency", "BRL") == "USD":
+        return "ETF Internacional"
+    return TIPO_LABEL_MAP.get(row.get("asset_type", ""), "Outros")
+df["tipo_label"] = df.apply(_tipo_label, axis=1)
 
 # ── Filtros ────────────────────────────────────────────────────────────────────
 
@@ -350,17 +401,18 @@ st.markdown(f"""
 LOGO_BASE = "https://raw.githubusercontent.com/thefintz/icones-b3/main/icones/{}.png"
 
 TYPE_CONFIG = {
-    "stock":      ("📈 Ações",           "badge-stock",   "#6395ca"),
-    "fii":        ("🏢 FIIs",            "badge-fii",     "#b763ca"),
-    "etf":        ("📦 ETFs",            "badge-etf",     "#ca9663"),
-    "tesouro":    ("🏛️ Tesouro Direto",  "badge-tesouro", "#ffc850"),
-    "renda_fixa": ("💳 Renda Fixa",      "badge-rf",      "#63ca96"),
+    "stock":      ("📈 Ações",                "badge-stock",   "#6395ca"),
+    "fii":        ("🏢 FIIs",                 "badge-fii",     "#b763ca"),
+    "etf":        ("📦 ETFs (Brasil)",         "badge-etf",     "#ca9663"),
+    "etf_intl":   ("🌍 ETF Internacional",     "badge-intl",    "#4C9BE8"),
+    "tesouro":    ("🏛️ Tesouro Direto",        "badge-tesouro", "#ffc850"),
+    "renda_fixa": ("💳 Renda Fixa",            "badge-rf",      "#63ca96"),
 }
-TYPE_ORDER = ["stock", "fii", "etf", "tesouro", "renda_fixa"]
+TYPE_ORDER = ["stock", "fii", "etf", "etf_intl", "tesouro", "renda_fixa"]
 
 BADGE_LABELS = {
-    "stock": "Ação", "fii": "FII", "etf": "ETF",
-    "tesouro": "Tesouro", "renda_fixa": "Renda Fixa",
+    "stock":    "Ação",   "fii":    "FII",    "etf":     "ETF",
+    "etf_intl": "USD",    "tesouro":"Tesouro","renda_fixa":"Renda Fixa",
 }
 
 # ── Mapa de tipo de FII ────────────────────────────────────────────────────────
@@ -465,10 +517,13 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
     live_price      = _safe(row.get("live_price"))
     change_pct_day  = _safe(row.get("change_pct_day"))
     has_live        = bool(row.get("has_live", False))
+    price_usd       = _safe(row.get("price_usd", 0.0))
+    is_intl         = (str(row.get("currency", "BRL")) == "USD")
     peso            = gross_cost / total_patrimonio * 100 if total_patrimonio > 0 else 0.0
 
-    _, badge_cls, _ = TYPE_CONFIG.get(atype, ("Outro", "badge-outro", "#8b9ab0"))
-    badge_label = BADGE_LABELS.get(atype, "Outro")
+    _group = "etf_intl" if (atype == "etf" and is_intl) else atype
+    _, badge_cls, _ = TYPE_CONFIG.get(_group, ("Outro", "badge-outro", "#8b9ab0"))
+    badge_label = BADGE_LABELS.get(_group, "Outro")
 
     # Subtipo para FIIs
     fii_tipo = _get_fii_tipo(ticker_raw) if atype == "fii" else ""
@@ -480,13 +535,15 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
 
     # Logo
     tid = ticker_raw.replace(" ", "_")
-    if atype in ("stock", "fii", "etf"):
+    if atype in ("stock", "fii", "etf") and not is_intl:
         logo_tag = (
             f'<img class="company-logo" src="{LOGO_BASE.format(ticker_esc)}" '
             f'onerror="this.style.display=\'none\';document.getElementById(\'ph_{tid}\').style.display=\'flex\';">'
             f'<div class="company-logo-placeholder" id="ph_{tid}" style="display:none">'
             f'{ticker_raw[:2]}</div>'
         )
+    elif is_intl:
+        logo_tag = f'<div class="company-logo-placeholder" style="background:rgba(76,155,232,.2);color:#4C9BE8;">🌍</div>'
     else:
         initials = {"tesouro": "TD", "renda_fixa": "RF"}.get(atype, ticker_raw[:2])
         logo_tag = f'<div class="company-logo-placeholder">{initials}</div>'
@@ -543,6 +600,17 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
             f'<span class="company-val">{avg_str}</span></div>'
         )
 
+    # Para ativos internacionais: mostra preço em USD e BRL
+    usd_row = ""
+    if is_intl and price_usd > 0:
+        usd_brl_rate = live_price / price_usd if price_usd > 0 else 0.0
+        usd_row = (
+            f'<div class="company-row"><span class="company-key">Preço USD</span>'
+            f'<span class="company-val">US$ {_br(price_usd)}</span></div>'
+            f'<div class="company-row"><span class="company-key">Câmbio (USD/BRL)</span>'
+            f'<span class="company-val">{_brs(usd_brl_rate)}</span></div>'
+        )
+
     return (
         f'<div class="company-card">'
         f'<div class="company-header">{logo_tag}'
@@ -558,6 +626,7 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
         f'<div class="company-row"><span class="company-key">{price_label}</span>'
         f'<span class="company-val">{price_str}</span></div>'
         f'{avg_row}'
+        f'{usd_row}'
         f'{day_row}'
         f'<div class="company-row"><span class="company-key">Custo investido</span>'
         f'<span class="company-val">{_brs(gross_cost, 0)}</span></div>'
@@ -574,12 +643,21 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
 
 html_parts: list[str] = []
 
-tipos_presentes = df_filtered["asset_type"].unique().tolist()
-ordem = [t for t in TYPE_ORDER if t in tipos_presentes]
-ordem += [t for t in tipos_presentes if t not in TYPE_ORDER]
+# Cria chave de agrupamento: ETFs internacionais (USD) ficam em grupo separado
+def _group_key(row) -> str:
+    if row["asset_type"] == "etf" and row.get("currency", "BRL") == "USD":
+        return "etf_intl"
+    return row["asset_type"]
+
+df_filtered = df_filtered.copy()
+df_filtered["_group_key"] = df_filtered.apply(_group_key, axis=1)
+
+grupos_presentes = df_filtered["_group_key"].unique().tolist()
+ordem = [t for t in TYPE_ORDER if t in grupos_presentes]
+ordem += [t for t in grupos_presentes if t not in TYPE_ORDER]
 
 for atype in ordem:
-    grupo = df_filtered[df_filtered["asset_type"] == atype].sort_values("gross_cost", ascending=False)
+    grupo = df_filtered[df_filtered["_group_key"] == atype].sort_values("gross_cost", ascending=False)
     if grupo.empty:
         continue
 
@@ -615,7 +693,7 @@ st.divider()
 st.subheader("Peso por Ativo — Top 20")
 
 top20 = df_filtered.nlargest(20, "gross_cost").copy()
-top20["tipo_label"] = top20["asset_type"].map(lambda x: TIPO_LABEL_MAP.get(x, "Outros"))
+top20["tipo_label"] = top20.apply(_tipo_label, axis=1)
 # Nome exibido no eixo: asset_name se disponível, caso contrário ticker
 top20["label_eixo"] = top20.apply(
     lambda r: (r["asset_name"][:30] if r["asset_name"] and r["asset_name"] != r["ticker"] else r["ticker"]),
@@ -623,12 +701,13 @@ top20["label_eixo"] = top20.apply(
 )
 
 TIPO_COLORS_CHART = {
-    "Ações":          "#6395ca",
-    "FII":            "#b763ca",
-    "ETF":            "#ca9663",
-    "Tesouro Direto": "#ffc850",
-    "Renda Fixa":     "#63ca96",
-    "Outros":         "#8b9ab0",
+    "Ações":              "#6395ca",
+    "FII":                "#b763ca",
+    "ETF":                "#ca9663",
+    "ETF Internacional":  "#4C9BE8",
+    "Tesouro Direto":     "#ffc850",
+    "Renda Fixa":         "#63ca96",
+    "Outros":             "#8b9ab0",
 }
 
 fig = px.bar(

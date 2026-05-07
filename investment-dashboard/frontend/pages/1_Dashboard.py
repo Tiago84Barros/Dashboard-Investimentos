@@ -1048,17 +1048,24 @@ st.markdown("### 🥧 Distribuição do Portfólio")
 _TIPO_LABELS = {
     "stock":      "Ações",
     "fii":        "FII",
-    "etf":        "ETF",
+    "etf":        "ETF (Brasil)",
     "tesouro":    "Tesouro Direto",
     "renda_fixa": "Renda Fixa",
 }
 _TIPO_COLORS = {
-    "Ações":          "#4C9BE8",
-    "FII":            "#E84C9B",
-    "ETF":            "#F5A623",
-    "Tesouro Direto": "#2ECC71",
-    "Renda Fixa":     "#A855F7",
+    "Ações":              "#4C9BE8",
+    "FII":                "#E84C9B",
+    "ETF (Brasil)":       "#F5A623",
+    "ETF Internacional":  "#63cab7",
+    "Tesouro Direto":     "#2ECC71",
+    "Renda Fixa":         "#A855F7",
 }
+
+def _tipo_label_dash(row) -> str:
+    """Diferencia ETF BR de ETF Internacional pelo campo currency."""
+    if row.get("asset_type") == "etf" and row.get("currency", "BRL") == "USD":
+        return "ETF Internacional"
+    return _TIPO_LABELS.get(row.get("asset_type", ""), "Outros")
 
 # Paleta para gráfico dinâmico (até 12 fatias)
 _PALETTE = [
@@ -1103,7 +1110,7 @@ st.markdown("**Por tipo de investimento**")
 _gap1, _col_pie, _gap2 = st.columns([1, 3, 1])
 with _col_pie:
     _df_tipo = df.copy()
-    _df_tipo["tipo"] = _df_tipo["asset_type"].map(_TIPO_LABELS).fillna("Outros")
+    _df_tipo["tipo"] = _df_tipo.apply(_tipo_label_dash, axis=1)
     _tipo_dist = (
         _df_tipo.groupby("tipo")["gross_cost"].sum()
                 .reset_index()
