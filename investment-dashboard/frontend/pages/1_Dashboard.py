@@ -359,11 +359,24 @@ n_ativos = len(df)
 # Proventos
 df_inc = pd.DataFrame(incomes) if incomes else pd.DataFrame()
 renda_total = 0.0
+renda_12m   = 0.0
 if not df_inc.empty and "amount" in df_inc.columns:
     df_inc["amount"] = pd.to_numeric(df_inc["amount"], errors="coerce").fillna(0.0)
     renda_total = float(df_inc["amount"].sum())
 
-dy_carteira = (renda_total / total_cost * 100) if total_cost > 0 else 0.0
+    # Renda dos últimos 12 meses → base para DY e renda projetada
+    if "date" in df_inc.columns:
+        df_inc["date"] = pd.to_datetime(df_inc["date"], errors="coerce", utc=True)
+        cutoff = pd.Timestamp.now(tz="UTC") - pd.DateOffset(months=12)
+        renda_12m = float(df_inc.loc[df_inc["date"] >= cutoff, "amount"].sum())
+    else:
+        renda_12m = renda_total   # fallback: sem data, usa o total
+
+# DY projetado = renda 12m / patrimônio atual (ou custo se sem cotação)
+_base_dy    = patrimonio if patrimonio > 0.1 * total_cost else total_cost
+dy_projetado = (renda_12m / _base_dy * 100) if _base_dy > 0 else 0.0
+# DY histórico (mantido para observações e radar)
+dy_carteira  = (renda_total / total_cost * 100) if total_cost > 0 else 0.0
 
 # ── Distribuição por tipo ──────────────────────────────────────────────────────
 
@@ -419,14 +432,14 @@ st.markdown(f"""
     <div class="kpi-sub {res_color}">{res_sign}{_pct(resultado_pct)}</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">Renda Recebida Total</div>
-    <div class="kpi-value">{_brs(renda_total, 0)}</div>
-    <div class="kpi-sub kpi-neu">Histórico completo de proventos</div>
+    <div class="kpi-label">Renda Recebida (12m)</div>
+    <div class="kpi-value kpi-pos">{_brs(renda_12m, 0)}</div>
+    <div class="kpi-sub kpi-neu">Proventos dos últimos 12 meses</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">Dividend Yield</div>
-    <div class="kpi-value kpi-pos">{_pct(dy_carteira)}</div>
-    <div class="kpi-sub">Renda / Custo histórico</div>
+    <div class="kpi-label">Dividend Yield (12m)</div>
+    <div class="kpi-value kpi-pos">{_pct(dy_projetado)}</div>
+    <div class="kpi-sub">Renda 12m / Patrimônio atual</div>
   </div>
   <div class="kpi-card">
     <div class="kpi-label">Nº de Ativos</div>
