@@ -279,22 +279,26 @@ def _scrape_stock(ticker: str) -> dict:
         raw = _parse_fundamentus_html(resp.content)
 
         # Normaliza chaves conhecidas para nomes internos
+        def _norm(s: str) -> str:
+            return s.lower().replace(" ", "").replace(".", "").replace("/", "")
+
         def g(key: str) -> float | None:
-            """Busca flexível — tenta variações de label."""
+            """Busca flexível — tenta variações de label (ignora espaços e pontos)."""
             for k in (key, key.replace(".", ""), key.lower()):
                 if k in raw:
                     return _parse_br_number(raw[k])
-            # busca parcial
+            key_n = _norm(key)
             for k, v in raw.items():
-                if key.lower() in k.lower():
+                if key_n and key_n in _norm(k):
                     return _parse_br_number(v)
             return None
 
         def gs(key: str) -> str:
             for k in (key, key.replace(".", ""), key.lower()):
                 if k in raw: return raw[k]
+            key_n = _norm(key)
             for k, v in raw.items():
-                if key.lower() in k.lower(): return v
+                if key_n and key_n in _norm(k): return v
             return ""
 
         return {
@@ -312,8 +316,8 @@ def _scrape_stock(ticker: str) -> dict:
             "ev_ebit":       g("EV/EBIT"),
             "ev_ebitda":     g("EV/EBITDA"),
 
-            # Rendimento
-            "dy":            g("Div.Yield"),
+            # Rendimento — tenta várias grafias do Fundamentus
+            "dy":            g("Div.Yield") or g("Div. Yield") or g("Dividend Yield"),
 
             # Rentabilidade
             "roe":           g("ROE"),
@@ -356,28 +360,34 @@ def _scrape_fii(ticker: str) -> dict:
             return {}
         raw = _parse_fundamentus_html(resp.content)
 
+        def _norm(s: str) -> str:
+            return s.lower().replace(" ", "").replace(".", "").replace("/", "")
+
         def g(key: str) -> float | None:
             for k in (key, key.replace(".", ""), key.lower()):
                 if k in raw: return _parse_br_number(raw[k])
+            key_n = _norm(key)
             for k, v in raw.items():
-                if key.lower() in k.lower(): return _parse_br_number(v)
+                if key_n and key_n in _norm(k): return _parse_br_number(v)
             return None
 
         def gs(key: str) -> str:
             for k in (key, key.replace(".", ""), key.lower()):
                 if k in raw: return raw[k]
+            key_n = _norm(key)
             for k, v in raw.items():
-                if key.lower() in k.lower(): return v
+                if key_n and key_n in _norm(k): return v
             return ""
 
         return {
-            "segmento":      gs("Segmento"),
+            "segmento":      gs("Segmento") or gs("Mandato") or gs("Tipo"),
             "gestao":        gs("Gestão"),
             "cotacao":       g("Cotação"),
 
             # Múltiplos
             "pvp":           g("P/VP"),
-            "dy":            g("DY"),
+            # DY — Fundamentus FII usa várias grafias ("DY", "DY (12M)", "Dividend Yield")
+            "dy":            g("DY") or g("Div. Yield") or g("Div.Yield") or g("Dividend Yield"),
 
             # Vacância
             "vacancia_media":g("Vacância Média"),
@@ -599,6 +609,42 @@ def _fetch_history(tickers: tuple[str, ...]) -> dict[str, pd.Series]:
                     result[t] = closes
             except Exception:
                 pass
+        return result
+    except Exception:
+        return {}
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _fetch_yf_dividends(tickers: tuple[str, ...]) -> dict[str, float]:
+    """
+    Calcula DY (últimos 12 meses) via yfinance download com actions=True.
+    Retorna {ticker: dy_percent}. Fallback quando Fundamentus não retorna DY.
+    """
+    if not tickers:
+        return {}
+    try:
+        import yfinance as yf
+        symbols = [f"{t}.SA" for t in tickers]
+        df = yf.download(
+            " ".join(symbols), period="1y", interval="1d",
+            auto_adjust=True, actions=True, progress=False,
+        )
+        if df.empty:
+            return {}
+        is_multi = isinstance(df.columns, pd.MultiIndex)
+        result: dict[str, float] = {}
+        for t, sym in zip(tickers, symbols):
+            try:
+                if is_multi:
+                    divs  = float(df["Dividends"][sym].fillna(0).sum())
+                    price = float(df["Close"][sym].dropna().iloc[-1])
+                else:
+                    divs  = float(df["Dividends"].fillna(0).sum())
+                    price = float(df["Close"].dropna().iloc[-1])
+                if price > 0 and divs > 0:
+                    result[t] = round(divs / price * 100, 2)
+            except Exception:
+                continue
         return result
     except Exception:
         return {}
@@ -1451,9 +1497,16 @@ with tab2:
         with st.spinner(f"Buscando fundamentos no Fundamentus para {len(tickers_st)} ações..."):
             fund_st   = _batch_stocks(tickers_st)
 
-        with st.spinner("Buscando cotações e histórico de preços..."):
+        with st.spinner("Buscando cotações, histórico e dividendos..."):
             prices_st = _fetch_prices(tickers_st)
             hist_st   = _fetch_history(tickers_st)
+            dy_yf_st  = _fetch_yf_dividends(tickers_st)
+
+        # Mescla DY do yfinance como fallback onde Fundamentus não retornou
+        fund_st = {
+            t: ({**fd, "dy": fd.get("dy") or dy_yf_st.get(t)} if not fd.get("dy") and t in dy_yf_st else fd)
+            for t, fd in fund_st.items()
+        }
 
         # Médias da carteira (usando Fundamentus)
         def _avg(lst): return sum(lst)/len(lst) if lst else None
@@ -1563,13 +1616,23 @@ with tab3:
         with st.spinner(f"Buscando dados no Fundamentus para {len(tickers_fi)} FIIs..."):
             fund_fi   = _batch_fiis(tickers_fi)
 
-        with st.spinner("Buscando cotações e histórico de preços..."):
+        with st.spinner("Buscando cotações, histórico e dividendos..."):
             prices_fi = _fetch_prices(tickers_fi)
             hist_fi   = _fetch_history(tickers_fi)
+            dy_yf_fi  = _fetch_yf_dividends(tickers_fi)
+
+        # Mescla DY do yfinance como fallback onde Fundamentus não retornou
+        fund_fi = {
+            t: ({**fd, "dy": fd.get("dy") or dy_yf_fi.get(t)} if not fd.get("dy") and t in dy_yf_fi else fd)
+            for t, fd in fund_fi.items()
+        }
 
         def _avg(lst): return sum(lst)/len(lst) if lst else None
         pvps_fi = [fd["pvp"] for t in tickers_fi if (fd:=fund_fi.get(t,{})) and fd.get("pvp")]
-        dys_fi  = [fd["dy"]  for t in tickers_fi if (fd:=fund_fi.get(t,{})) and fd.get("dy")]
+        # DY: Fundamentus com fallback yfinance (já mesclado em fund_fi acima)
+        dys_fi  = [fd["dy"] for t in tickers_fi if (fd:=fund_fi.get(t,{})) and fd.get("dy")]
+        # DY yfinance para contagem de cobertura
+        dys_yf_only = [dy_yf_fi[t] for t in tickers_fi if t in dy_yf_fi]
         vacs    = [fd["vacancia_media"] or fd.get("vacancia_fisica",0)
                    for t in tickers_fi if (fd:=fund_fi.get(t,{}))
                    and (fd.get("vacancia_media") or fd.get("vacancia_fisica"))]
@@ -1587,7 +1650,7 @@ with tab3:
   <div class="an-card">
     <div class="an-label">DY médio</div>
     <div class="an-value">{f"{_avg(dys_fi):.2f}%" if _avg(dys_fi) else "—"}</div>
-    <div class="an-sub">Fundamentus · {len(dys_fi)}/{len(tickers_fi)} FIIs</div>
+    <div class="an-sub">Fundamentus/yfinance · {len(dys_fi)}/{len(tickers_fi)} FIIs</div>
   </div>
   <div class="an-card">
     <div class="an-label">Vacância média</div>
@@ -1607,21 +1670,43 @@ with tab3:
 </div>
 """, unsafe_allow_html=True)
 
-        # Gráfico por segmento
+        # Gráfico por tipo/segmento — usa FII_TIPO_MAP primeiro, depois Fundamentus segmento
         df_fiis_seg = df_fiis.copy()
-        df_fiis_seg["segmento"] = df_fiis_seg["ticker"].map(
-            lambda t: fund_fi.get(t, {}).get("segmento") or df_fiis_seg[df_fiis_seg["ticker"]==t]["sector"].values[0]
-        ).fillna("FII")
+        def _resolve_seg(t: str) -> str:
+            fd_seg = fund_fi.get(t, {}).get("segmento", "")
+            tipo   = _get_fii_tipo(t, fd_seg)   # mapa estático + Fundamentus
+            return tipo or fd_seg or "Outros"
+
+        df_fiis_seg["segmento"] = df_fiis_seg["ticker"].map(_resolve_seg)
         seg_counts = df_fiis_seg.groupby("segmento")["gross_cost"].sum().reset_index()
+
+        _SEG_COLORS = {
+            "Papel":               "#6395ca",
+            "Tijolo · Logística":  "#63cab7",
+            "Tijolo · Escritórios":"#63cab7",
+            "Shopping":            "#ffc850",
+            "Fundo de Fundos":     "#b763ca",
+            "Híbrido":             "#ca9663",
+            "Hospital":            "#ff6b6b",
+            "Hotel":               "#e84c9b",
+            "Agro":                "#2ecc71",
+            "Residencial":         "#a855f7",
+            "Educação":            "#f5a623",
+            "Outros":              "#8b9ab0",
+        }
         if not seg_counts.empty:
             fig_seg = go.Figure(go.Pie(
                 labels=seg_counts["segmento"], values=seg_counts["gross_cost"], hole=0.40,
+                marker=dict(
+                    colors=[_SEG_COLORS.get(s, "#8b9ab0") for s in seg_counts["segmento"]],
+                    line=dict(color="rgba(0,0,0,0.3)", width=1.5),
+                ),
                 textinfo="percent+label", textfont=dict(size=11, color="#e8edf5"),
                 hovertemplate="<b>%{label}</b><br>R$ %{value:,.0f}<br>%{percent}<extra></extra>",
             ))
             fig_seg.update_layout(
-                paper_bgcolor="rgba(0,0,0,0)", margin=dict(t=30,b=10,l=10,r=10), height=260,
-                title=dict(text="Distribuição por Segmento (Fundamentus)", font=dict(size=12,color="#e8edf5")),
+                paper_bgcolor="rgba(0,0,0,0)", margin=dict(t=30,b=10,l=10,r=10), height=300,
+                title=dict(text="Distribuição por Tipo de FII", font=dict(size=12,color="#e8edf5")),
                 showlegend=True,
                 legend=dict(orientation="v", x=1.02, y=0.5, font=dict(size=10,color="#c8d4e0")),
             )
@@ -1651,9 +1736,11 @@ with tab3:
             fd  = fund_fi.get(t, {})
             h   = hist_fi.get(t)
             vm  = _var_mes(h); v12 = _var_12m(h)
+            fd_seg = fd.get("segmento", "")
             tbl_fi.append({
                 "Ticker":         t,
-                "Segmento":       fd.get("segmento") or row.get("sector","—"),
+                "Tipo":           _get_fii_tipo(t, fd_seg) or fd_seg or "—",
+                "Segmento":       fd_seg or row.get("sector","—"),
                 "Custo (R$)":     _br(row["gross_cost"],0),
                 "Peso%":          f"{row['peso']:.1f}",
                 "P/VP":           f"{fd['pvp']:.2f}x"       if fd.get("pvp")            else "—",
