@@ -9,7 +9,12 @@ from app.db.deps import get_db
 from app.services.b3_import_service import parse_b3_movimentacao
 from app.services.b3_negociacao_service import parse_b3_negociacao
 from app.services.xp_import_service import parse_xp_consolidado
-from app.services.nomad_import_service import parse_nomad_pdf
+from app.services.nomad_import_service import (
+    delete_nomad_transactions,
+    list_nomad_transactions,
+    parse_nomad_pdf,
+    summarize_nomad_positions,
+)
 
 router = APIRouter(prefix="/imports", tags=["imports"])
 
@@ -97,7 +102,7 @@ async def import_nomad_pdf(
     """
     Importa um ou mais PDFs de confirmação de negociação da Nomad.
     Suporta os formatos Apex Clearing (2026+) e DriveWealth (até 2025).
-    Valores em USD são convertidos para BRL via PTAX histórica do BCB.
+    Operações são persistidas em USD; o dashboard converte para BRL na exibição.
     """
     totals = {
         "transactions_imported": 0,
@@ -130,3 +135,35 @@ async def import_nomad_pdf(
 
     totals["errors"] = totals["errors"][:20]
     return {"status": "ok", **totals}
+
+
+@router.get("/nomad/transactions")
+async def get_nomad_transactions(db: Session = Depends(get_db)) -> dict:
+    """Lista operações Nomad já salvas no banco para conferência/auditoria."""
+    transactions = list_nomad_transactions(db)
+    return {
+        "status": "ok",
+        "count": len(transactions),
+        "transactions": transactions,
+    }
+
+
+@router.get("/nomad/positions")
+async def get_nomad_positions(db: Session = Depends(get_db)) -> dict:
+    """Mostra posição consolidada por ETF a partir das operações Nomad salvas."""
+    positions = summarize_nomad_positions(db)
+    return {
+        "status": "ok",
+        "count": len(positions),
+        "positions": positions,
+    }
+
+
+@router.delete("/nomad/transactions")
+async def clear_nomad_transactions(db: Session = Depends(get_db)) -> dict:
+    """
+    Apaga somente operações importadas da Nomad.
+    Critério: external_id LIKE 'nomad-%'.
+    """
+    result = delete_nomad_transactions(db)
+    return {"status": "ok", **result}
