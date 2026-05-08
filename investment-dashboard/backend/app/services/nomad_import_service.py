@@ -155,14 +155,22 @@ def _extract_text(pdf_bytes: bytes) -> str:
 def _is_apex_format(text: str) -> bool:
     """
     Detecta o formato Apex Clearing.
-    Suporta PDFs antigos ("Gross Amount") e novos (2026, título "Confirmation",
-    colunas "QTY"/"COMM" — sem "Gross Amount" como string isolada).
+
+    Não exige o nome "Apex" ou "Nomad" no texto — esses aparecem como logo
+    vetorial/imagem em muitos PDFs e pdfplumber não os extrai como string.
+
+    Identificadores estruturais confiáveis:
+    - Cabeçalhos "Trade Date" + "Settle Date"  (ou ausentes, mas datas ISO presentes)
+    - Datas no formato ISO 8601: YYYY-MM-DD (exclusivo do Apex; DriveWealth usa M/D/YYYY)
+    - "You Bought" / "You Sold"  (presente na maioria dos PDFs Apex)
+    - Linha de dados com par de datas ISO + ticker maiúsculo
     """
-    has_broker  = "Apex" in text or "APEX" in text or "Nomad" in text or "NOMAD" in text
-    has_dates   = "Trade Date" in text and "Settle Date" in text
-    has_action  = "You Bought" in text or "You Sold" in text
-    has_data    = bool(re.search(r"\d{4}-\d{2}-\d{2}\s+\d{4}-\d{2}-\d{2}\s+[A-Z]{2,6}", text))
-    return has_broker and has_dates and (has_action or has_data)
+    has_iso_pair = bool(re.search(r"\d{4}-\d{2}-\d{2}\s+\d{4}-\d{2}-\d{2}", text))
+    has_iso_data = bool(re.search(r"\d{4}-\d{2}-\d{2}\s+\d{4}-\d{2}-\d{2}\s+[A-Z]{2,6}", text))
+    has_action   = "You Bought" in text or "You Sold" in text
+    has_headers  = "Trade Date" in text and "Settle Date" in text
+    # Condição: datas ISO no formato correto + pelo menos mais um indicador
+    return has_iso_pair and (has_iso_data or has_action or has_headers)
 
 
 def _is_drivewealth_format(text: str) -> bool:
@@ -395,9 +403,11 @@ def parse_nomad_pdf(file_bytes: bytes, filename: str, db: Session) -> dict:
         trades = _parse_drivewealth(text)
         fmt = "DriveWealth"
     else:
+        # Inclui trecho do texto extraído para facilitar diagnóstico
+        snippet = " | ".join(text.split()[:40]) if text.strip() else "(texto vazio)"
         stats["errors"].append(
             f"[{filename}] Formato de PDF não reconhecido. "
-            "Esperado: Nomad/Apex Clearing ou Nomad/DriveWealth."
+            f"Primeiras palavras extraídas: {snippet}"
         )
         return stats
 
