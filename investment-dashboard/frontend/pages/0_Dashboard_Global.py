@@ -4,7 +4,8 @@
 Visão consolidada do portfólio em reais.
 Integra:
 - posições nacionais vindas do endpoint /portfolio;
-- posições internacionais da Nomad vindas diretamente de /imports/nomad/positions.
+- posições internacionais da Nomad vindas diretamente de /imports/nomad/positions;
+- histórico de operações internacionais vindas de /imports/nomad/transactions.
 """
 from __future__ import annotations
 
@@ -89,22 +90,32 @@ def _pct(val: float) -> str:
     return f"{_br(val, 2)}%"
 
 
-@st.cache_data(ttl=300)
-def _load_data() -> tuple[list, list, list]:
-    def _get_nomad_positions() -> list:
-        try:
-            resp = requests.get(f"{API_BASE}/imports/nomad/positions", timeout=30)
-            if resp.status_code == 200:
-                return resp.json().get("positions", []) or []
-        except Exception:
-            pass
-        return []
+def _get_json(path: str, default):
+    try:
+        resp = requests.get(f"{API_BASE}{path}", timeout=30)
+        if resp.status_code == 200:
+            return resp.json()
+    except Exception:
+        pass
+    return default
 
-    with ThreadPoolExecutor(max_workers=3) as ex:
+
+@st.cache_data(ttl=300)
+def _load_data() -> tuple[list, list, list, list]:
+    def _get_nomad_positions() -> list:
+        data = _get_json("/imports/nomad/positions", {})
+        return data.get("positions", []) if isinstance(data, dict) else []
+
+    def _get_nomad_transactions() -> list:
+        data = _get_json("/imports/nomad/transactions", {})
+        return data.get("transactions", []) if isinstance(data, dict) else []
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
         f_port = ex.submit(get_portfolio)
         f_inc = ex.submit(get_incomes)
-        f_nomad = ex.submit(_get_nomad_positions)
-    return f_port.result(), f_inc.result(), f_nomad.result()
+        f_nomad_pos = ex.submit(_get_nomad_positions)
+        f_nomad_tx = ex.submit(_get_nomad_transactions)
+    return f_port.result(), f_inc.result(), f_nomad_pos.result(), f_nomad_tx.result()
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -214,6 +225,24 @@ def _nomad_positions_to_portfolio_rows(nomad_positions: list[dict], existing_tic
     return rows
 
 
+def _build_nomad_history(nomad_transactions: list[dict], usd_brl: float) -> pd.DataFrame:
+    if not nomad_transactions:
+        return pd.DataFrame()
+    hist = pd.DataFrame(nomad_transactions).copy()
+    for col in ["quantity", "price_usd", "total_usd"]:
+        hist[col] = pd.to_numeric(hist.get(col, 0), errors="coerce").fillna(0.0)
+    hist["date"] = pd.to_datetime(hist.get("date"), errors="coerce")
+    hist["Operação"] = hist.get("type", "").astype(str).str.lower().map({"buy": "Compra", "sell": "Venda"}).fillna(hist.get("type", ""))
+    hist["Total em BRL"] = hist["total_usd"] * usd_brl
+    hist["Preço em BRL"] = hist["price_usd"] * usd_brl
+    hist["Sinal"] = hist.get("type", "").astype(str).str.lower().map({"buy": 1, "sell": -1}).fillna(0)
+    hist["Quantidade líquida"] = hist["quantity"] * hist["Sinal"]
+    hist["Fluxo USD"] = hist["total_usd"] * hist["Sinal"]
+    hist["Fluxo BRL"] = hist["Total em BRL"] * hist["Sinal"]
+    hist = hist.sort_values("date", ascending=False)
+    return hist
+
+
 st.title("🌎 Dashboard Global")
 st.caption("Visão consolidada em reais: carteira nacional + carteira internacional convertida para BRL.")
 
@@ -229,7 +258,7 @@ cold.empty()
 
 with st.spinner("Carregando carteira global..."):
     try:
-        portfolio, incomes, nomad_positions = _load_data()
+        portfolio, incomes, nomad_positions, nomad_transactions = _load_data()
     except Exception as exc:
         st.error(f"Erro ao carregar dados: {exc}")
         st.stop()
@@ -407,6 +436,59 @@ else:
 
 st.markdown("---")
 
+st.markdown("### 🧾 Histórico de operações internacionais")
+hist = _build_nomad_history(nomad_transactions or [], usd_brl)
+if hist.empty:
+    st.info("Nenhuma operação internacional encontrada em /imports/nomad/transactions.")
+else:
+    tickers_hist = sorted(hist["ticker"].dropna().astype(str).unique()) if "ticker" in hist.columns else []
+    col_filter_1, col_filter_2 = st.columns([1, 1])
+    with col_filter_1:
+        ticker_filter = st.multiselect("Filtrar por ETF", tickers_hist, default=tickers_hist, key="nomad_hist_tickers")
+    with col_filter_2:
+        opcoes_operacao = sorted(hist["Operação"].dropna().astype(str).unique())
+        operacao_filter = st.multiselect("Filtrar por operação", opcoes_operacao, default=opcoes_operacao, key="nomad_hist_ops")
+
+    hist_filtered = hist.copy()
+    if ticker_filter:
+        hist_filtered = hist_filtered[hist_filtered["ticker"].isin(ticker_filter)]
+    if operacao_filter:
+        hist_filtered = hist_filtered[hist_filtered["Operação"].isin(operacao_filter)]
+
+    hist_summary_cols = st.columns(4)
+    hist_summary_cols[0].metric("Operações", len(hist_filtered))
+    hist_summary_cols[1].metric("Compras em USD", f"US$ {_br(hist_filtered.loc[hist_filtered['Operação'] == 'Compra', 'total_usd'].sum(), 2)}")
+    hist_summary_cols[2].metric("Vendas em USD", f"US$ {_br(hist_filtered.loc[hist_filtered['Operação'] == 'Venda', 'total_usd'].sum(), 2)}")
+    hist_summary_cols[3].metric("Volume em BRL", _brs(hist_filtered["Total em BRL"].sum(), 2))
+
+    hist_view = hist_filtered[[
+        "date", "ticker", "asset_name", "Operação", "quantity", "price_usd",
+        "total_usd", "Preço em BRL", "Total em BRL", "external_id"
+    ]].sort_values("date", ascending=False).rename(columns={
+        "date": "Data",
+        "ticker": "Ticker",
+        "asset_name": "Ativo",
+        "quantity": "Quantidade",
+        "price_usd": "Preço USD",
+        "total_usd": "Total USD",
+        "external_id": "ID externo",
+    })
+    st.dataframe(
+        hist_view,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Data": st.column_config.DatetimeColumn(format="DD/MM/YYYY"),
+            "Quantidade": st.column_config.NumberColumn(format="%.6f"),
+            "Preço USD": st.column_config.NumberColumn(format="US$ %.4f"),
+            "Total USD": st.column_config.NumberColumn(format="US$ %.2f"),
+            "Preço em BRL": st.column_config.NumberColumn(format="R$ %.4f"),
+            "Total em BRL": st.column_config.NumberColumn(format="R$ %.2f"),
+        },
+    )
+
+st.markdown("---")
+
 st.markdown("### 📋 Posições consolidadas em BRL")
 view = df.copy()
 view["peso_global_%"] = (view["market_value_brl"] / total_market_brl * 100) if total_market_brl > 0 else 0.0
@@ -431,7 +513,10 @@ summary_cols[3].metric("Exposição Internacional", _pct(us_pct))
 
 with st.expander("🔧 Diagnóstico técnico da integração Nomad"):
     st.write(f"Posições recebidas de /imports/nomad/positions: {len(nomad_positions or [])}")
+    st.write(f"Operações recebidas de /imports/nomad/transactions: {len(nomad_transactions or [])}")
     if nomad_positions:
         st.dataframe(pd.DataFrame(nomad_positions), use_container_width=True, hide_index=True)
+    if nomad_transactions:
+        st.dataframe(pd.DataFrame(nomad_transactions), use_container_width=True, hide_index=True)
     diag_cols = [c for c in ["source", "ticker", "asset_name", "asset_type", "currency", "market", "quantity", "gross_cost", "market_value"] if c in df.columns]
     st.dataframe(df[diag_cols].sort_values(["market", "ticker"]), use_container_width=True, hide_index=True)
