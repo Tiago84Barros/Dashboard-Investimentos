@@ -1,12 +1,13 @@
 """
 0_Dashboard_Global.py — Dashboard Global
 
-Visão consolidada do portfólio em reais, integrando:
-- carteira nacional em BRL;
-- ETFs internacionais/Nomad em USD convertidos para BRL na camada de exibição.
+Visão consolidada do portfólio em reais, integrando carteira nacional e internacional.
+A carteira internacional da Nomad é identificada por moeda USD e também por tickers
+clássicos de ETFs americanos quando o backend não envia currency corretamente.
 """
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
@@ -44,7 +45,6 @@ st.markdown(
 .kpi-sub { font-size: 0.78rem; color: #8b9ab0; margin-top: 5px; }
 .kpi-pos { color: #63cab7; }
 .kpi-neg { color: #ff6b6b; }
-.kpi-info { color: #6395ca; }
 .note-box {
     padding: 13px 15px;
     border-left: 4px solid #6395ca;
@@ -54,17 +54,18 @@ st.markdown(
     font-size: 0.88rem;
     margin: 8px 0 18px 0;
 }
-.section-card {
-    background: rgba(255,255,255,0.035);
-    border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 14px;
-    padding: 16px 18px;
-}
 hr { border: none; border-top: 1px solid rgba(255,255,255,0.07); margin: 24px 0; }
 </style>
 """,
     unsafe_allow_html=True,
 )
+
+US_ETF_TICKERS = {
+    "SPY", "VOO", "IVV", "QQQ", "VTI", "VEA", "IEFA", "BND", "AGG",
+    "SGOV", "TFLO", "GLD", "SLV", "SCHD", "DIA", "IWM", "EFA", "EEM",
+    "VNQ", "TLT", "SHY", "IEF", "LQD", "HYG", "VT", "VXUS", "ARKK",
+}
+BR_TICKER_RE = re.compile(r"^[A-Z]{4}\d{1,2}[A-Z]?$|^[A-Z]{4}11$|^[A-Z]{4}11B$")
 
 
 def _br(val: float, decimals: int = 2) -> str:
@@ -97,11 +98,7 @@ def _load_data() -> tuple[list, list]:
 
 @st.cache_data(ttl=300, show_spinner=False)
 def _load_live_prices(tickers_br: tuple[str, ...], tickers_us: tuple[str, ...]) -> dict:
-    """
-    Retorna preços em BRL para todos os ativos negociáveis e a cotação USD/BRL.
-    - BR: ticker.SA via Yahoo Finance, preço já em BRL.
-    - US: ticker sem sufixo, preço em USD multiplicado por USD/BRL atual.
-    """
+    """Retorna preços em BRL e preço em USD para tickers internacionais."""
     result: dict = {"__USD_BRL__": 5.70}
     try:
         import yfinance as yf
@@ -161,6 +158,28 @@ def _load_live_prices(tickers_br: tuple[str, ...], tickers_us: tuple[str, ...]) 
     return result
 
 
+def _is_probably_us_asset(row: pd.Series) -> bool:
+    """
+    Identifica carteira internacional mesmo quando o backend não envia currency=USD.
+    Regra conservadora: moeda USD, ticker Nomad conhecido, ou ETF americano composto
+    apenas por letras e sem padrão de ticker brasileiro.
+    """
+    ticker = str(row.get("ticker", "")).upper().strip()
+    currency = str(row.get("currency", "")).upper().strip()
+    asset_type = str(row.get("asset_type", "")).lower().strip()
+    name_blob = " ".join(str(row.get(c, "")) for c in ["asset_name", "name", "account", "institution", "broker"]).lower()
+
+    if currency == "USD":
+        return True
+    if ticker in US_ETF_TICKERS:
+        return True
+    if "nomad" in name_blob or "drivewealth" in name_blob or "apex" in name_blob:
+        return True
+    if asset_type == "etf" and ticker.isalpha() and not BR_TICKER_RE.match(ticker):
+        return True
+    return False
+
+
 st.title("🌎 Dashboard Global")
 st.caption("Visão consolidada em reais: carteira nacional + carteira internacional convertida para BRL.")
 
@@ -197,14 +216,17 @@ df = df[df["quantity"] > 0].copy()
 for col in ["gross_cost", "market_value", "avg_price"]:
     df[col] = pd.to_numeric(df.get(col, 0), errors="coerce").fillna(0.0)
 
-for col in ["ticker", "asset_type", "currency", "sector", "asset_name"]:
+for col in ["ticker", "asset_type", "currency", "sector", "asset_name", "name", "account", "institution", "broker"]:
     if col not in df.columns:
         df[col] = ""
 
 df["ticker"] = df["ticker"].astype(str).str.upper().str.strip()
-df["currency"] = df["currency"].fillna("BRL").astype(str).str.upper().str.strip()
+df["currency"] = df["currency"].fillna("").astype(str).str.upper().str.strip()
 df["asset_type"] = df["asset_type"].fillna("outros").astype(str).str.lower().str.strip()
-df["market"] = df["currency"].apply(lambda c: "Internacional" if c == "USD" else "Brasil")
+df["is_international"] = df.apply(_is_probably_us_asset, axis=1)
+df["market"] = df["is_international"].apply(lambda v: "Internacional" if v else "Brasil")
+df.loc[df["is_international"], "currency"] = "USD"
+df.loc[~df["is_international"] & (df["currency"] == ""), "currency"] = "BRL"
 
 tradeable = {"stock", "fii", "etf"}
 tickers_br = tuple(sorted(df.loc[(df["market"] == "Brasil") & df["asset_type"].isin(tradeable), "ticker"].dropna().unique()))
@@ -217,7 +239,7 @@ df["gross_cost_original"] = df["gross_cost"]
 df["market_value_original"] = df["market_value"]
 df["avg_price_original"] = df["avg_price"]
 
-is_usd = df["currency"] == "USD"
+is_usd = df["market"] == "Internacional"
 df["gross_cost_brl"] = df["gross_cost_original"]
 df.loc[is_usd, "gross_cost_brl"] = df.loc[is_usd, "gross_cost_original"] * usd_brl
 
@@ -233,16 +255,16 @@ for idx, row in df.iterrows():
     info = prices.get(ticker)
     if info and info.get("price_brl"):
         df.at[idx, "market_value_brl"] = float(info["price_brl"]) * float(row["quantity"])
-        if row["currency"] == "USD" and info.get("price_usd"):
+        if row["market"] == "Internacional" and info.get("price_usd"):
             df.at[idx, "market_value_original"] = float(info["price_usd"]) * float(row["quantity"])
-        elif row["currency"] != "USD":
+        elif row["market"] == "Brasil":
             df.at[idx, "market_value_original"] = float(info["price_brl"]) * float(row["quantity"])
 
-# Se algum ativo não tiver valor de mercado confiável, usa custo convertido como fallback.
+# Fallback: se o ativo internacional ainda não tiver market_value, usa custo convertido.
 missing_market = df["market_value_brl"] <= 0
 df.loc[missing_market, "market_value_brl"] = df.loc[missing_market, "gross_cost_brl"]
 
-# Daqui em diante, toda métrica global usa BRL.
+# Métricas globais em BRL.
 total_cost_brl = float(df["gross_cost_brl"].sum())
 total_market_brl = float(df["market_value_brl"].sum())
 resultado_brl = total_market_brl - total_cost_brl
@@ -310,14 +332,13 @@ st.markdown(
 st.markdown(
     f"""
 <div class="note-box">
-<b>Critério da visão global:</b> ativos nacionais permanecem em BRL; ativos internacionais com moeda USD são convertidos para BRL pela cotação USD/BRL atual ({_br(usd_brl, 4)}). As operações Nomad continuam armazenadas em USD no banco para preservar a moeda original.
+<b>Critério da visão global:</b> ativos brasileiros ficam em BRL. Ativos internacionais/Nomad ficam em USD no banco e são convertidos para BRL pela cotação USD/BRL atual ({_br(usd_brl, 4)}). Quando o backend não informa a moeda, ETFs americanos como SGOV, TFLO, IEFA, SPY, QQQ e VOO são classificados como Internacional pelo ticker.
 </div>
 """,
     unsafe_allow_html=True,
 )
 
-# ── Gráficos principais ───────────────────────────────────────────────────────
-
+# Gráficos principais.
 left, right = st.columns([1, 1])
 
 with left:
@@ -377,8 +398,44 @@ with right:
 
 st.markdown("---")
 
-# ── Tabela auditável ──────────────────────────────────────────────────────────
+# Seção internacional explícita.
+st.markdown("### 🌍 Carteira internacional convertida para BRL")
+intl = df[df["market"] == "Internacional"].copy()
+if intl.empty:
+    st.info("Nenhuma posição internacional identificada. Verifique se os PDFs da Nomad foram reimportados e se os tickers aparecem como ETFs americanos.")
+else:
+    intl["peso_global_%"] = (intl["market_value_brl"] / total_market_brl * 100) if total_market_brl > 0 else 0.0
+    intl_view = intl[[
+        "ticker", "asset_name", "asset_type", "quantity", "gross_cost_original",
+        "market_value_original", "gross_cost_brl", "market_value_brl", "peso_global_%"
+    ]].sort_values("market_value_brl", ascending=False).rename(columns={
+        "ticker": "Ticker",
+        "asset_name": "Ativo",
+        "asset_type": "Tipo",
+        "quantity": "Quantidade",
+        "gross_cost_original": "Custo em USD",
+        "market_value_original": "Valor atual em USD",
+        "gross_cost_brl": "Custo em BRL",
+        "market_value_brl": "Valor atual em BRL",
+        "peso_global_%": "Peso global %",
+    })
+    st.dataframe(
+        intl_view,
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Quantidade": st.column_config.NumberColumn(format="%.6f"),
+            "Custo em USD": st.column_config.NumberColumn(format="US$ %.2f"),
+            "Valor atual em USD": st.column_config.NumberColumn(format="US$ %.2f"),
+            "Custo em BRL": st.column_config.NumberColumn(format="R$ %.2f"),
+            "Valor atual em BRL": st.column_config.NumberColumn(format="R$ %.2f"),
+            "Peso global %": st.column_config.NumberColumn(format="%.2f%%"),
+        },
+    )
 
+st.markdown("---")
+
+# Tabela auditável global.
 st.markdown("### 📋 Posições consolidadas em BRL")
 view = df.copy()
 view["peso_global_%"] = (view["market_value_brl"] / total_market_brl * 100) if total_market_brl > 0 else 0.0
@@ -389,18 +446,9 @@ view["resultado_%"] = view.apply(
 )
 
 cols_to_show = [
-    "market",
-    "ticker",
-    "asset_name",
-    "asset_type",
-    "currency",
-    "quantity",
-    "gross_cost_original",
-    "gross_cost_brl",
-    "market_value_brl",
-    "resultado_brl",
-    "resultado_%",
-    "peso_global_%",
+    "market", "ticker", "asset_name", "asset_type", "currency", "quantity",
+    "gross_cost_original", "gross_cost_brl", "market_value_brl",
+    "resultado_brl", "resultado_%", "peso_global_%",
 ]
 for col in cols_to_show:
     if col not in view.columns:
@@ -438,11 +486,13 @@ st.dataframe(
     },
 )
 
-# ── Resumo complementar ───────────────────────────────────────────────────────
-
 st.markdown("---")
 summary_cols = st.columns(4)
 summary_cols[0].metric("Renda 12m", _brs(income_12m, 0))
 summary_cols[1].metric("DY global 12m", _pct(dy_12m))
 summary_cols[2].metric("Exposição Brasil", _pct(br_pct))
 summary_cols[3].metric("Exposição Internacional", _pct(us_pct))
+
+with st.expander("🔧 Diagnóstico técnico da classificação internacional"):
+    diag_cols = [c for c in ["ticker", "asset_name", "asset_type", "currency", "market", "quantity", "gross_cost", "market_value"] if c in df.columns]
+    st.dataframe(df[diag_cols].sort_values(["market", "ticker"]), use_container_width=True, hide_index=True)
