@@ -9,7 +9,7 @@ from app.db.deps import get_db
 from app.services.b3_import_service import parse_b3_movimentacao
 from app.services.b3_negociacao_service import parse_b3_negociacao
 from app.services.xp_import_service import parse_xp_consolidado
-from app.services.nomad_import_service import (
+from app.services.nomad_import_service_v2 import (
     delete_nomad_transactions,
     list_nomad_transactions,
     parse_nomad_pdf,
@@ -101,7 +101,7 @@ async def import_nomad_pdf(
 ) -> dict:
     """
     Importa um ou mais PDFs de confirmação de negociação da Nomad.
-    Suporta os formatos Apex Clearing (2026+) e DriveWealth (até 2025).
+    Suporta Apex Clearing em inglês/português e DriveWealth.
     Operações são persistidas em USD; o dashboard converte para BRL na exibição.
     """
     totals = {
