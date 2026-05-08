@@ -10,8 +10,13 @@ Fluxo:
   2. Detecta o formato
   3. Parseia as operações (Buy / Sell)
   4. Busca PTAX histórica no Banco Central (BCB PTAX API)
-  5. Converte Net Amount (USD) → BRL
-  6. Grava Asset (USD/US) + Transaction (total em BRL, price em USD)
+  5. Mantém valores importados em USD na Transaction
+  6. Grava Asset (USD/US) + Transaction (price e total em USD)
+
+Observação importante:
+  O dashboard converte ativos internacionais para BRL na camada de exibição.
+  Por isso, Transaction.price e Transaction.total devem permanecer na mesma moeda
+  indicada por Transaction.currency. Para Nomad, essa moeda é USD.
 """
 from __future__ import annotations
 
@@ -76,6 +81,9 @@ def _fetch_ptax(trade_date: datetime) -> float:
     Busca a taxa PTAX (USD/BRL — cotação de compra) do Banco Central
     para a data da operação. Retrocede até 5 dias úteis em caso de feriado.
     Fallback: Yahoo Finance USDBRL=X; se também falhar, usa 5.70.
+
+    A taxa é retornada apenas como informação ao frontend/importação.
+    A Transaction da Nomad é persistida em USD para manter coerência com currency.
     """
     for delta in range(6):
         d = trade_date - timedelta(days=delta)
@@ -430,16 +438,18 @@ def parse_nomad_pdf(file_bytes: bytes, filename: str, db: Session) -> dict:
                 stats["duplicates"] += 1
                 continue
 
-            # PTAX
+            # PTAX informativa para retorno ao frontend. O valor persistido em
+            # Transaction permanece em USD para manter total/currency coerentes.
             date_key = trade["trade_date"].strftime("%Y-%m-%d")
             if date_key not in ptax_cache:
                 ptax_cache[date_key] = _fetch_ptax(trade["trade_date"])
             ptax = ptax_cache[date_key]
             stats["ptax_used"][date_key] = ptax
 
-            # Valores — net_usd é sempre positivo (absoluto); action define direção
-            net_brl = round(trade["net_usd"] * ptax, 2)
-            if net_brl == 0:
+            # Valores — net_usd é sempre positivo (absoluto); action define direção.
+            # Não converter para BRL aqui: o dashboard converte ativos USD na exibição.
+            net_usd = round(float(trade["net_usd"]), 2)
+            if net_usd == 0:
                 stats["skipped"] += 1
                 continue
 
@@ -455,8 +465,8 @@ def parse_nomad_pdf(file_bytes: bytes, filename: str, db: Session) -> dict:
                     type       = "buy" if trade["action"] == "buy" else "sell",
                     quantity   = trade["quantity"],
                     price      = trade["price_usd"],   # preço original em USD
-                    total      = net_brl,              # custo convertido para BRL
-                    currency   = "USD",                # marca como ativo internacional
+                    total      = net_usd,              # valor líquido original em USD
+                    currency   = "USD",                # price/total estão em USD
                     date       = trade["trade_date"],
                     external_id= trade["ext_id"],
                 )
@@ -476,3 +486,77 @@ def parse_nomad_pdf(file_bytes: bytes, filename: str, db: Session) -> dict:
 
     db.commit()
     return stats
+
+
+def list_nomad_transactions(db: Session) -> list[dict]:
+    """Lista operações importadas da Nomad para auditoria no app/API."""
+    rows = (
+        db.query(Transaction, Asset)
+        .join(Asset, Asset.id == Transaction.asset_id)
+        .filter(Transaction.external_id.like("nomad-%"))
+        .order_by(Transaction.date.desc(), Asset.ticker.asc(), Transaction.id.desc())
+        .all()
+    )
+    return [
+        {
+            "id": tx.id,
+            "date": tx.date.isoformat() if tx.date else None,
+            "ticker": asset.ticker,
+            "asset_name": asset.name,
+            "type": tx.type,
+            "quantity": float(tx.quantity or 0),
+            "price_usd": float(tx.price or 0),
+            "total_usd": float(tx.total or 0),
+            "currency": tx.currency,
+            "external_id": tx.external_id,
+        }
+        for tx, asset in rows
+    ]
+
+
+def summarize_nomad_positions(db: Session) -> list[dict]:
+    """Consolida posição Nomad por ETF usando buy como entrada e sell como saída."""
+    transactions = list_nomad_transactions(db)
+    positions: dict[str, dict] = {}
+    for tx in transactions:
+        ticker = tx["ticker"]
+        pos = positions.setdefault(
+            ticker,
+            {
+                "ticker": ticker,
+                "asset_name": tx["asset_name"],
+                "quantity": 0.0,
+                "buys_usd": 0.0,
+                "sells_usd": 0.0,
+                "net_invested_usd": 0.0,
+                "transactions": 0,
+            },
+        )
+        qty = float(tx["quantity"] or 0)
+        total = float(tx["total_usd"] or 0)
+        if tx["type"] == "buy":
+            pos["quantity"] += qty
+            pos["buys_usd"] += total
+            pos["net_invested_usd"] += total
+        elif tx["type"] == "sell":
+            pos["quantity"] -= qty
+            pos["sells_usd"] += total
+            pos["net_invested_usd"] -= total
+        pos["transactions"] += 1
+
+    return sorted(positions.values(), key=lambda item: item["ticker"])
+
+
+def delete_nomad_transactions(db: Session) -> dict:
+    """
+    Remove somente operações importadas da Nomad.
+
+    Critério conservador: external_id iniciado por 'nomad-'. Não remove ativos,
+    contas ou instituições para evitar impacto em lançamentos manuais ou futuros.
+    """
+    txs = db.query(Transaction).filter(Transaction.external_id.like("nomad-%")).all()
+    deleted = len(txs)
+    for tx in txs:
+        db.delete(tx)
+    db.commit()
+    return {"deleted_transactions": deleted}
