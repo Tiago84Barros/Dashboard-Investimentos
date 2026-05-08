@@ -1,5 +1,5 @@
 """
-Importação de dados — Relatório Consolidado XP e arquivos B3.
+Importação de dados — Relatório Consolidado XP, arquivos B3 e PDFs Nomad.
 """
 from __future__ import annotations
 
@@ -25,6 +25,19 @@ st.markdown("""
     padding: 24px 16px 12px 16px;
     border-bottom: 1px solid rgba(255,255,255,0.08);
     margin-bottom: 8px;
+}
+.nomad-maintenance-box {
+    padding: 16px 18px;
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 14px;
+    background: rgba(255,255,255,0.035);
+    margin-top: 10px;
+}
+.warning-box {
+    padding: 14px 16px;
+    border-left: 4px solid #f6c85f;
+    background: rgba(246,200,95,0.08);
+    border-radius: 10px;
 }
 </style>
 """, unsafe_allow_html=True)
@@ -204,7 +217,7 @@ st.divider()
 st.header("3️⃣  Nomad  *(portfólio internacional — ETFs em USD)*")
 st.caption(
     "Importe as confirmações de negociação em PDF geradas pela Nomad. "
-    "Os valores em dólar são convertidos para BRL automaticamente pela PTAX do Banco Central."
+    "As operações são armazenadas em USD; o dashboard converte para BRL na exibição."
 )
 
 with st.expander("📋 Como exportar as confirmações da Nomad", expanded=False):
@@ -227,7 +240,7 @@ with st.expander("📋 Como exportar as confirmações da Nomad", expanded=False
 - Duplicatas são detectadas automaticamente — pode importar o mesmo PDF mais de uma vez sem problema
 
 > 💡 **Formatos suportados:** Apex Clearing (2026+) e DriveWealth (até 2025).
-> A taxa de câmbio (PTAX) é buscada automaticamente no Banco Central para cada data de negociação.
+> A PTAX é exibida para conferência, mas as operações ficam salvas em USD para evitar mistura de moedas.
 """)
 
 uploaded_nomad = st.file_uploader(
@@ -247,7 +260,7 @@ if uploaded_nomad:
     )
 
     if st.button("✅ Importar PDFs da Nomad", type="primary", key="btn_nomad"):
-        with st.spinner(f"Processando {n} arquivo(s)... (buscando PTAX no Banco Central)"):
+        with st.spinner(f"Processando {n} arquivo(s)..."):
             try:
                 files_payload = [
                     (
@@ -270,15 +283,15 @@ if uploaded_nomad:
                     cols[2].metric("Duplicatas ignoradas",   r.get("duplicates_skipped", 0))
                     cols[3].metric("Arquivos com erro",      r.get("files_failed", 0))
 
-                    # Exibe taxas PTAX utilizadas
                     ptax = r.get("ptax_rates", {})
                     if ptax:
                         ptax_lines = [
                             f"**{date}** → R$ {rate:.4f}"
                             for date, rate in sorted(ptax.items())
                         ]
-                        with st.expander(f"💱 PTAX utilizada ({len(ptax)} data(s))"):
+                        with st.expander(f"💱 PTAX consultada ({len(ptax)} data(s))"):
                             st.markdown("\n\n".join(ptax_lines))
+                            st.caption("A PTAX é exibida para auditoria. As operações ficam salvas em USD.")
 
                     if r.get("errors"):
                         with st.expander(f"⚠️ {len(r['errors'])} aviso(s)"):
@@ -290,6 +303,111 @@ if uploaded_nomad:
                     st.error(f"Erro do servidor: {detail}")
             except Exception as e:
                 st.error(f"Erro ao enviar arquivos: {e}")
+
+# ── Manutenção/Auditoria Nomad ────────────────────────────────────────────────
+
+st.markdown("### 🔎 Nomad — auditoria e manutenção dos dados salvos")
+st.caption(
+    "Use esta área para conferir o que já foi gravado no SQLite e, se necessário, "
+    "limpar somente os dados da Nomad antes de reimportar os PDFs."
+)
+
+with st.container():
+    st.markdown('<div class="nomad-maintenance-box">', unsafe_allow_html=True)
+
+    col_a, col_b, col_c = st.columns(3)
+
+    with col_a:
+        if st.button("📄 Ver operações salvas", key="btn_nomad_view_txs", use_container_width=True):
+            try:
+                resp = requests.get(f"{API_BASE}/imports/nomad/transactions", timeout=60)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    st.session_state["nomad_transactions"] = data.get("transactions", [])
+                    st.session_state["nomad_transactions_count"] = data.get("count", 0)
+                else:
+                    detail = resp.json().get("detail", resp.text) if resp.content else resp.status_code
+                    st.error(f"Erro ao consultar operações: {detail}")
+            except Exception as e:
+                st.error(f"Erro ao consultar operações: {e}")
+
+    with col_b:
+        if st.button("📊 Ver posição consolidada", key="btn_nomad_view_positions", use_container_width=True):
+            try:
+                resp = requests.get(f"{API_BASE}/imports/nomad/positions", timeout=60)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    st.session_state["nomad_positions"] = data.get("positions", [])
+                    st.session_state["nomad_positions_count"] = data.get("count", 0)
+                else:
+                    detail = resp.json().get("detail", resp.text) if resp.content else resp.status_code
+                    st.error(f"Erro ao consultar posições: {detail}")
+            except Exception as e:
+                st.error(f"Erro ao consultar posições: {e}")
+
+    with col_c:
+        if st.button("🧹 Limpar dados Nomad", key="btn_nomad_prepare_delete", use_container_width=True):
+            st.session_state["nomad_delete_requested"] = True
+
+    if st.session_state.get("nomad_transactions") is not None:
+        txs = st.session_state.get("nomad_transactions", [])
+        st.subheader(f"Operações Nomad salvas ({len(txs)})")
+        if txs:
+            st.dataframe(txs, use_container_width=True, hide_index=True)
+        else:
+            st.info("Nenhuma operação Nomad encontrada no banco.")
+
+    if st.session_state.get("nomad_positions") is not None:
+        positions = st.session_state.get("nomad_positions", [])
+        st.subheader(f"Posição consolidada Nomad ({len(positions)} ETF{'s' if len(positions) != 1 else ''})")
+        if positions:
+            st.dataframe(positions, use_container_width=True, hide_index=True)
+        else:
+            st.info("Nenhuma posição Nomad encontrada no banco.")
+
+    if st.session_state.get("nomad_delete_requested"):
+        st.markdown(
+            '<div class="warning-box">'
+            '<b>Atenção:</b> esta ação apaga somente operações com external_id iniciado por <code>nomad-</code>. '
+            'Ela não apaga dados da B3, XP, Tesouro ou demais fontes. Depois disso, reimporte os PDFs da Nomad.'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+        confirm = st.checkbox(
+            "Entendo que esta ação apagará as operações Nomad importadas e quero continuar.",
+            key="confirm_delete_nomad",
+        )
+        col_confirm, col_cancel = st.columns(2)
+        with col_confirm:
+            if st.button(
+                "Confirmar limpeza dos dados Nomad",
+                type="primary",
+                disabled=not confirm,
+                key="btn_nomad_confirm_delete",
+                use_container_width=True,
+            ):
+                try:
+                    resp = requests.delete(f"{API_BASE}/imports/nomad/transactions", timeout=60)
+                    if resp.status_code == 200:
+                        r = resp.json()
+                        st.success(
+                            f"Dados Nomad limpos com sucesso. "
+                            f"Operações apagadas: {r.get('deleted_transactions', 0)}."
+                        )
+                        st.session_state["nomad_delete_requested"] = False
+                        st.session_state["nomad_transactions"] = []
+                        st.session_state["nomad_positions"] = []
+                        st.cache_data.clear()
+                    else:
+                        detail = resp.json().get("detail", resp.text) if resp.content else resp.status_code
+                        st.error(f"Erro ao apagar dados: {detail}")
+                except Exception as e:
+                    st.error(f"Erro ao apagar dados: {e}")
+        with col_cancel:
+            if st.button("Cancelar", key="btn_nomad_cancel_delete", use_container_width=True):
+                st.session_state["nomad_delete_requested"] = False
+
+    st.markdown('</div>', unsafe_allow_html=True)
 
 st.divider()
 
@@ -333,8 +451,8 @@ with st.expander("ℹ️ O que cada fonte importa"):
 - Vendas de ETFs internacionais (Sell)
 - Suporte a SPY, IEFA, SGOV, TFLO e outros
 
-**Conversão automática:**
-- Preço original armazenado em USD
-- Custo convertido para BRL via PTAX BCB
-- Cotações ao vivo via Yahoo Finance
+**Moeda:**
+- Preço original em USD
+- Total original em USD
+- Conversão para BRL feita no dashboard
 """)
