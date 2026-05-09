@@ -1,6 +1,6 @@
 """
-Ponto de entrada — abre o Dashboard Global Unificado.
+Ponto de entrada — abre o Dashboard principal.
 """
 import streamlit as st
 
-st.switch_page("pages/00_Dashboard_Global_Unificado.py")
+st.switch_page("pages/1_Dashboard.py")
