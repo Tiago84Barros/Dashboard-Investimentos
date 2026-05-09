@@ -1419,8 +1419,8 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
     "📈 Ações",
     "🏢 FIIs",
     "🏛️ Tesouro Direto",
-    "🚨 Alertas",
     "🌍 ETF Internacional",
+    "🚨 Alertas",
 ])
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1973,7 +1973,7 @@ with tab4:
 # ─────────────────────────────────────────────────────────────────────────────
 # TAB 5 — ALERTAS CONSOLIDADOS
 # ─────────────────────────────────────────────────────────────────────────────
-with tab5:
+with tab6:
     st.markdown("### 🚨 Alertas Consolidados do Portfólio")
     st.caption(
         "Pontos de atenção identificados por critérios quantitativos. "
@@ -2092,23 +2092,39 @@ with tab5:
     )
 
 # ─────────────────────────────────────────────────────────────────────────────
-# TAB 6 — ETF INTERNACIONAL (Nomad / USD)
+# TAB 5 — ETF INTERNACIONAL (Nomad / USD)
 # ─────────────────────────────────────────────────────────────────────────────
-with tab6:
+with tab5:
     # ═══════════════════════════════════════════════════════════════════════════════
     # SEÇÃO: ETF Internacional (Nomad / USD)
     # ═══════════════════════════════════════════════════════════════════════════════
 
-    _intl_positions = [
-        p for p in portfolio
-        if p.get("asset_type") == "etf" and p.get("currency", "BRL") == "USD"
-    ]
+    # Tickers conhecidos como internacionais — mesmo sem currency=USD no banco
+    _INTL_KNOWN = {
+        "SPY", "IEFA", "SGOV", "TFLO", "QQQ",
+        "VOO", "IVV", "VTI", "VEA", "BND", "AGG",
+    }
+
+    def _is_intl_etf(p: dict) -> bool:
+        """Critério unificado: qualquer indicador de ativo internacional USD."""
+        if str(p.get("asset_type", "")).lower() != "etf":
+            return False
+        return (
+            str(p.get("currency",          "BRL")).upper() == "USD"
+            or str(p.get("original_currency", "")).upper() == "USD"
+            or str(p.get("country",           "")).upper() == "US"
+            or str(p.get("source",            "")).lower() == "nomad"
+            or str(p.get("ticker",            "")).upper() in _INTL_KNOWN
+        )
+
+    _intl_positions = [p for p in portfolio if _is_intl_etf(p)]
 
     if not _intl_positions:
         st.info(
             "Nenhum ETF internacional encontrado na carteira. "
-            "Para exibir esta seção, registre ativos com `asset_type='etf'` e `currency='USD'` "
-            "(ex.: SPY, IEFA, SGOV, TFLO)."
+            "Importe os PDFs da Nomad na página **Importações** para preencher esta seção. "
+            "(Ativos reconhecidos: SPY, IEFA, SGOV, TFLO, QQQ, VOO, IVV, VTI, VEA, BND, AGG "
+            "ou qualquer ETF com currency='USD', country='US' ou source='nomad'.)"
         )
     else:
         st.subheader("🌍 ETF Internacional (Nomad)")
