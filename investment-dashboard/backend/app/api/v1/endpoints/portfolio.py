@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -19,8 +21,11 @@ def get_portfolio(db: Session = Depends(get_db)) -> list[dict]:
 @router.get("/snapshots")
 def get_snapshots(db: Session = Depends(get_db)) -> list[dict]:
     """
-    Retorna evolução patrimonial por data de relatório XP.
-    Agrega invested_value e market_value por report_date e asset_type.
+    Retorna evolução patrimonial por data.
+
+    - Histórico base: snapshots XP por report_date.
+    - Linha atual: portfólio global calculado em /portfolio, já incluindo Nomad
+      convertida para BRL.
     """
     rows = (
         db.query(
@@ -34,8 +39,8 @@ def get_snapshots(db: Session = Depends(get_db)) -> list[dict]:
         .all()
     )
 
-    # Agrupa em dicionário por data
     from collections import defaultdict
+
     by_date: dict[str, dict] = defaultdict(lambda: {
         "report_date": "",
         "total_invested": 0.0,
@@ -49,11 +54,34 @@ def get_snapshots(db: Session = Depends(get_db)) -> list[dict]:
         inv = float(invested or 0)
         mkt = float(market or 0)
         by_date[key]["total_invested"] += inv
-        by_date[key]["total_market"]   += mkt
+        by_date[key]["total_market"] += mkt
         by_date[key]["by_type"][asset_type] = {
             "invested": inv,
-            "market":   mkt,
+            "market": mkt,
         }
+
+    # Snapshot atual global: Brasil + internacional/Nomad convertida para BRL.
+    current_positions = build_portfolio_positions(db)
+    if current_positions:
+        today_key = date.today().isoformat()
+        current = {
+            "report_date": today_key,
+            "total_invested": 0.0,
+            "total_market": 0.0,
+            "by_type": {},
+        }
+        for pos in current_positions:
+            asset_type = pos.get("asset_type") or "outros"
+            invested = float(pos.get("gross_cost") or 0)
+            market = float(pos.get("market_value") or 0)
+            if market <= 0:
+                market = invested
+            current["total_invested"] += invested
+            current["total_market"] += market
+            bucket = current["by_type"].setdefault(asset_type, {"invested": 0.0, "market": 0.0})
+            bucket["invested"] += invested
+            bucket["market"] += market
+        by_date[today_key] = current
 
     return sorted(by_date.values(), key=lambda x: x["report_date"])
 
@@ -64,18 +92,14 @@ def get_live_prices(db: Session = Depends(get_db)) -> dict:
     Retorna cotações em tempo real do Yahoo Finance para todos os ativos
     negociáveis (stock / fii / etf) da carteira atual.
 
-    Resposta:
-        {
-          "BBAS3": {"price": 23.50, "change_pct": -0.85, "prev_close": 23.70},
-          "MXRF11": {"price": 10.12, "change_pct": 0.20, "prev_close": 10.10},
-          ...
-        }
-    Retorna {} se o Yahoo Finance estiver indisponível.
+    A carteira atual já inclui ativos nacionais e internacionais. O serviço de
+    preços atual usa B3; ativos Nomad já vêm com market_value atualizado pelo
+    serviço de portfólio.
     """
     positions = build_portfolio_positions(db)
     tickers = [
         p["ticker"]
         for p in positions
-        if p.get("asset_type") in TRADEABLE_TYPES
+        if p.get("asset_type") in TRADEABLE_TYPES and p.get("country") != "US"
     ]
     return fetch_b3_prices(tickers)
