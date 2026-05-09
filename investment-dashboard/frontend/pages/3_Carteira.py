@@ -262,6 +262,28 @@ df["renda_recebida"] = df["ticker"].map(renda_por_ticker).fillna(0.0)
 total = df["gross_cost"].sum()
 df["peso"] = df["gross_cost"] / total * 100
 
+# ── Detectores de ETF Internacional (definidos antes do uso) ──────────────────
+_INTL_TICKERS_SET = {
+    "SPY", "IEFA", "SGOV", "TFLO", "QQQ",
+    "VOO", "IVV", "VTI", "VEA", "BND", "AGG",
+}
+
+def _is_intl_etf(row) -> bool:
+    """
+    Retorna True se o ativo é um ETF internacional (USD / Nomad).
+    Aceita qualquer combinação de indicadores: currency, original_currency,
+    country, source ou ticker hardcoded — para robustez com dados importados.
+    """
+    if str(row.get("asset_type", "")).lower() != "etf":
+        return False
+    return (
+        str(row.get("currency",          "BRL")).upper() == "USD"
+        or str(row.get("original_currency", "")).upper() == "USD"
+        or str(row.get("country",           "")).upper() == "US"
+        or str(row.get("source",            "")).lower() == "nomad"
+        or str(row.get("ticker",            "")).upper() in _INTL_TICKERS_SET
+    )
+
 # ── Preços ao vivo (Yahoo Finance direto — sem backend) ───────────────────────
 _tickers_br = tuple(sorted(
     r["ticker"] for r in portfolio
@@ -319,28 +341,6 @@ TIPO_LABEL_MAP = {
     "tesouro":    "Tesouro Direto",
     "renda_fixa": "Renda Fixa",
 }
-
-# Tickers internacionais conhecidos (Nomad / USD) — detectados mesmo sem currency=USD
-_INTL_TICKERS_SET = {
-    "SPY", "IEFA", "SGOV", "TFLO", "QQQ",
-    "VOO", "IVV", "VTI", "VEA", "BND", "AGG",
-}
-
-def _is_intl_etf(row) -> bool:
-    """
-    Retorna True se o ativo é um ETF internacional (USD / Nomad).
-    Aceita qualquer combinação de indicadores: currency, original_currency,
-    country, source ou ticker hardcoded — para robustez com dados importados.
-    """
-    if str(row.get("asset_type", "")).lower() != "etf":
-        return False
-    return (
-        str(row.get("currency",          "BRL")).upper() == "USD"
-        or str(row.get("original_currency", "")).upper() == "USD"
-        or str(row.get("country",           "")).upper() == "US"
-        or str(row.get("source",            "")).lower() == "nomad"
-        or str(row.get("ticker",            "")).upper() in _INTL_TICKERS_SET
-    )
 
 def _tipo_label(row) -> str:
     if _is_intl_etf(row):
