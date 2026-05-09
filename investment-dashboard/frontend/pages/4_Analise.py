@@ -2130,61 +2130,102 @@ with tab5:
         st.subheader("🌍 ETF Internacional (Nomad)")
         st.caption("Ativos internacionais em dólar. Preços via Yahoo Finance · Convertidos para BRL pela PTAX atual.")
 
+        # ── Busca de dados: yf.download() como fonte primária de preços ───────
         @st.cache_data(ttl=600, show_spinner=False)
         def _fetch_intl_etf_data(tickers: tuple) -> dict:
-            """Busca dados de ETFs internacionais via yfinance."""
+            """
+            Busca preços via yf.download() (confiável) e metadados via .info (best-effort).
+            Retorna dict {ticker: {...}, "_usd_brl": float}.
+            """
             result: dict = {}
             usd_brl = 5.70
             try:
                 import yfinance as yf
-                # USD/BRL atual
+
+                # 1. USD/BRL atual
                 try:
-                    df_fx = yf.download("USDBRL=X", period="3d", interval="1d",
+                    df_fx = yf.download("USDBRL=X", period="5d", interval="1d",
                                         auto_adjust=True, progress=False)
                     if not df_fx.empty:
-                        usd_brl = float(df_fx["Close"].dropna().iloc[-1])
+                        close_fx = df_fx["Close"]
+                        if isinstance(close_fx, pd.DataFrame):
+                            close_fx = close_fx.iloc[:, 0]
+                        usd_brl = float(close_fx.dropna().iloc[-1])
                 except Exception:
                     pass
 
                 result["_usd_brl"] = usd_brl
+                all_sym = list(tickers)
+                if not all_sym:
+                    return result
 
-                for ticker in tickers:
+                # 2. Download em lote: 5d diário (preço e variação)
+                df_5d = yf.download(
+                    all_sym if len(all_sym) > 1 else all_sym[0],
+                    period="5d", interval="1d",
+                    auto_adjust=True, progress=False,
+                )
+                # 3. Download em lote: 1y mensal (YTD)
+                df_1y = yf.download(
+                    all_sym if len(all_sym) > 1 else all_sym[0],
+                    period="1y", interval="1mo",
+                    auto_adjust=True, progress=False,
+                )
+                is_multi = isinstance(df_5d.columns, pd.MultiIndex)
+
+                for ticker in all_sym:
                     try:
-                        tk = yf.Ticker(ticker)
-                        info = tk.info or {}
+                        # Preço e variação diária
+                        if is_multi and len(all_sym) > 1:
+                            closes_d = df_5d["Close"][ticker].dropna()
+                        else:
+                            closes_d = (df_5d["Close"].iloc[:, 0] if isinstance(df_5d["Close"], pd.DataFrame)
+                                        else df_5d["Close"]).dropna()
 
-                        # Histórico recente para variação diária
-                        hist = yf.download(ticker, period="5d", interval="1d",
-                                           auto_adjust=True, progress=False)
-                        closes = hist["Close"].dropna() if not hist.empty else pd.Series()
-                        price_usd  = float(info.get("regularMarketPrice") or info.get("currentPrice") or (closes.iloc[-1] if len(closes) else 0))
-                        prev_usd   = float(closes.iloc[-2]) if len(closes) >= 2 else price_usd
+                        price_usd  = float(closes_d.iloc[-1]) if len(closes_d) >= 1 else 0.0
+                        prev_usd   = float(closes_d.iloc[-2]) if len(closes_d) >= 2 else price_usd
                         change_pct = (price_usd - prev_usd) / prev_usd * 100 if prev_usd else 0.0
 
                         # YTD
+                        ytd_ret = None
                         try:
-                            hist_ytd = yf.download(ticker, period="1y", interval="1mo",
-                                                   auto_adjust=True, progress=False)
-                            ytd_closes = hist_ytd["Close"].dropna()
-                            ytd_ret = ((price_usd - float(ytd_closes.iloc[0])) / float(ytd_closes.iloc[0]) * 100) if len(ytd_closes) >= 2 else None
+                            if is_multi and len(all_sym) > 1:
+                                closes_y = df_1y["Close"][ticker].dropna()
+                            else:
+                                closes_y = (df_1y["Close"].iloc[:, 0] if isinstance(df_1y["Close"], pd.DataFrame)
+                                            else df_1y["Close"]).dropna()
+                            if len(closes_y) >= 2 and price_usd:
+                                ytd_ret = (price_usd - float(closes_y.iloc[0])) / float(closes_y.iloc[0]) * 100
                         except Exception:
-                            ytd_ret = None
+                            pass
+
+                        # Metadados via .info (best-effort — não bloqueia se falhar)
+                        info: dict = {}
+                        try:
+                            info = yf.Ticker(ticker).info or {}
+                        except Exception:
+                            pass
 
                         result[ticker] = {
-                            "price_usd":      price_usd,
-                            "price_brl":      round(price_usd * usd_brl, 2),
-                            "change_pct":     change_pct,
-                            "week52_high":    float(info.get("fiftyTwoWeekHigh") or 0),
-                            "week52_low":     float(info.get("fiftyTwoWeekLow") or 0),
-                            "ytd_return":     ytd_ret,
-                            "expense_ratio":  float(info.get("annualReportExpenseRatio") or info.get("totalExpenseRatio") or 0) * 100,
-                            "aum":            float(info.get("totalAssets") or 0),
-                            "name":           info.get("longName") or info.get("shortName") or ticker,
-                            "category":       info.get("category") or "",
-                            "fund_family":    info.get("fundFamily") or "",
+                            "price_usd":     price_usd,
+                            "price_brl":     round(price_usd * usd_brl, 2),
+                            "change_pct":    change_pct,
+                            "week52_high":   float(info.get("fiftyTwoWeekHigh") or 0),
+                            "week52_low":    float(info.get("fiftyTwoWeekLow")  or 0),
+                            "ytd_return":    ytd_ret,
+                            "expense_ratio": float(
+                                info.get("annualReportExpenseRatio")
+                                or info.get("totalExpenseRatio") or 0
+                            ) * 100,
+                            "aum":           float(info.get("totalAssets") or 0),
+                            "name":          info.get("longName") or info.get("shortName") or ticker,
+                            "category":      info.get("category") or "",
                         }
-                    except Exception as e:
-                        result[ticker] = {"price_usd": 0, "price_brl": 0, "error": str(e)}
+                    except Exception as exc:
+                        result[ticker] = {
+                            "price_usd": 0, "price_brl": 0, "change_pct": 0,
+                            "name": ticker, "error": str(exc),
+                        }
 
             except Exception:
                 pass
@@ -2193,20 +2234,10 @@ with tab5:
 
         _intl_tickers = tuple(sorted(p["ticker"] for p in _intl_positions))
 
-        with st.spinner("Buscando dados dos ETFs internacionais..."):
+        with st.spinner("Buscando cotações dos ETFs internacionais..."):
             _intl_data = _fetch_intl_etf_data(_intl_tickers)
 
         _usd_brl = _intl_data.get("_usd_brl", 5.70)
-
-        # KPIs globais
-        _intl_total_brl = sum(p.get("gross_cost", 0) for p in _intl_positions)
-        _intl_mktval_brl = 0.0
-        for p in _intl_positions:
-            d = _intl_data.get(p["ticker"], {})
-            if d.get("price_brl", 0) > 0:
-                _intl_mktval_brl += d["price_brl"] * float(p.get("quantity", 0))
-        _intl_result = _intl_mktval_brl - _intl_total_brl if _intl_mktval_brl > 0 else 0.0
-        _intl_result_pct = (_intl_result / _intl_total_brl * 100) if _intl_total_brl > 0 else 0.0
 
         def _brl_intl(v: float, d: int = 2) -> str:
             try:
@@ -2215,106 +2246,113 @@ with tab5:
             except Exception:
                 return "—"
 
-        _rc = "an-pos" if _intl_result >= 0 else "an-neg"
-        st.markdown(f"""
-<div class="an-grid">
-  <div class="an-card">
-    <div class="an-label">Ativos Internacionais</div>
-    <div class="an-value">{len(_intl_positions)}</div>
-    <div class="an-sub">ETFs em USD</div>
-  </div>
-  <div class="an-card">
-    <div class="an-label">Custo Total (BRL)</div>
-    <div class="an-value">{_brl_intl(_intl_total_brl, 0)}</div>
-    <div class="an-sub">Convertido pela PTAX histórica</div>
-  </div>
-  <div class="an-card">
-    <div class="an-label">Valor de Mercado (BRL)</div>
-    <div class="an-value">{_brl_intl(_intl_mktval_brl, 0) if _intl_mktval_brl > 0 else "—"}</div>
-    <div class="an-sub">Preço atual × PTAX {_usd_brl:.4f}</div>
-  </div>
-  <div class="an-card">
-    <div class="an-label">Resultado (BRL)</div>
-    <div class="an-value {_rc}">{'▲' if _intl_result >= 0 else '▼'} {_brl_intl(abs(_intl_result), 0)}</div>
-    <div class="an-sub {_rc}">{'▲' if _intl_result_pct >= 0 else '▼'} {abs(_intl_result_pct):.2f}%</div>
-  </div>
-  <div class="an-card">
-    <div class="an-label">USD / BRL (hoje)</div>
-    <div class="an-value">R$ {_usd_brl:.4f}</div>
-    <div class="an-sub">Yahoo Finance · USDBRL=X</div>
-  </div>
-</div>
-""", unsafe_allow_html=True)
+        # ── KPIs globais ───────────────────────────────────────────────────────
+        _intl_total_brl  = sum(float(p.get("gross_cost", 0)) for p in _intl_positions)
+        _intl_mktval_brl = 0.0
+        for _p in _intl_positions:
+            _pd = _intl_data.get(_p["ticker"], {})
+            if _pd.get("price_brl", 0) > 0:
+                _intl_mktval_brl += _pd["price_brl"] * float(_p.get("quantity", 0))
+        _intl_result     = _intl_mktval_brl - _intl_total_brl if _intl_mktval_brl > 0 else 0.0
+        _intl_result_pct = (_intl_result / _intl_total_brl * 100) if _intl_total_brl > 0 else 0.0
+        _rc              = "an-pos" if _intl_result >= 0 else "an-neg"
+        _kpi_res_sign    = "▲" if _intl_result >= 0 else "▼"
+        _kpi_pct_sign    = "▲" if _intl_result_pct >= 0 else "▼"
 
-        # Cards por ETF
+        # KPI bar construída por concatenação (sem f-string com ternários aninhados)
+        st.markdown(
+            '<div class="an-grid">'
+            + '<div class="an-card"><div class="an-label">Ativos Internacionais</div>'
+            + f'<div class="an-value">{len(_intl_positions)}</div>'
+            + '<div class="an-sub">ETFs em USD</div></div>'
+            + '<div class="an-card"><div class="an-label">Custo Total (BRL)</div>'
+            + f'<div class="an-value">{_brl_intl(_intl_total_brl, 0)}</div>'
+            + '<div class="an-sub">Convertido pela PTAX histórica</div></div>'
+            + '<div class="an-card"><div class="an-label">Valor de Mercado (BRL)</div>'
+            + f'<div class="an-value">{_brl_intl(_intl_mktval_brl, 0) if _intl_mktval_brl > 0 else "—"}</div>'
+            + f'<div class="an-sub">Preço atual × PTAX {_usd_brl:.4f}</div></div>'
+            + f'<div class="an-card"><div class="an-label">Resultado (BRL)</div>'
+            + f'<div class="an-value {_rc}">{_kpi_res_sign} {_brl_intl(abs(_intl_result), 0)}</div>'
+            + f'<div class="an-sub {_rc}">{_kpi_pct_sign} {abs(_intl_result_pct):.2f}%</div></div>'
+            + f'<div class="an-card"><div class="an-label">USD / BRL (hoje)</div>'
+            + f'<div class="an-value">R$ {_usd_brl:.4f}</div>'
+            + '<div class="an-sub">Yahoo Finance · USDBRL=X</div></div>'
+            + '</div>',
+            unsafe_allow_html=True,
+        )
+
+        # ── Cards por ETF (HTML construído por concatenação — sem f-string aninhada) ──
         _intl_cols = st.columns(min(len(_intl_positions), 3))
+
         for _ci, _pos in enumerate(_intl_positions):
-            _tk = _pos["ticker"]
-            _d  = _intl_data.get(_tk, {})
-            _col = _intl_cols[_ci % len(_intl_cols)]
+            _tk   = _pos["ticker"]
+            _d    = _intl_data.get(_tk, {})
+            _col  = _intl_cols[_ci % len(_intl_cols)]
 
             with _col:
-                _pusd = _d.get("price_usd", 0)
-                _pbrl = _d.get("price_brl", 0)
-                _chg  = _d.get("change_pct", 0)
-                _qty  = float(_pos.get("quantity", 0))
-                _cost = float(_pos.get("gross_cost", 0))
-                _mkt  = _pbrl * _qty
-                _res  = _mkt - _cost
-                _res_pct = (_res / _cost * 100) if _cost > 0 else 0
-
-                _chg_cls  = "fund-chg-pos" if _chg >= 0 else "fund-chg-neg"
-                _res_cls  = "fund-val-pos" if _res >= 0 else "fund-val-neg"
-                _sign_res = "▲" if _res >= 0 else "▼"
-                _sign_chg = "▲" if _chg >= 0 else "▼"
-
-                _wkh = _d.get("week52_high", 0)
-                _wkl = _d.get("week52_low",  0)
-                _ytd = _d.get("ytd_return")
-                _exp = _d.get("expense_ratio", 0)
-                _aum = _d.get("aum", 0)
-                _cat = _d.get("category", "")
-
-                _aum_str = (
+                _pusd      = float(_d.get("price_usd",   0))
+                _pbrl      = float(_d.get("price_brl",   0))
+                _chg       = float(_d.get("change_pct",  0))
+                _qty       = float(_pos.get("quantity",   0))
+                _cost      = float(_pos.get("gross_cost", 0))
+                _mkt       = _pbrl * _qty
+                _res       = _mkt - _cost
+                _res_pct   = (_res / _cost * 100) if _cost > 0 else 0.0
+                _chg_cls   = "fund-chg-pos" if _chg >= 0 else "fund-chg-neg"
+                _res_cls   = "fund-val-pos" if _res >= 0 else "fund-val-neg"
+                _sign_res  = "▲" if _res >= 0 else "▼"
+                _sign_chg  = "▲" if _chg >= 0 else "▼"
+                _wkh       = float(_d.get("week52_high", 0))
+                _wkl       = float(_d.get("week52_low",  0))
+                _ytd       = _d.get("ytd_return")
+                _exp       = float(_d.get("expense_ratio", 0))
+                _aum       = float(_d.get("aum", 0))
+                _cat       = str(_d.get("category", ""))
+                _name_str  = str(_d.get("name") or _tk)[:45]
+                _aum_str   = (
                     f"US$ {_aum/1e9:.1f}B" if _aum >= 1e9 else
                     f"US$ {_aum/1e6:.0f}M" if _aum >= 1e6 else "—"
                 )
+                _ytd_cls   = "fund-val-pos" if (_ytd or 0) >= 0 else "fund-val-neg"
+                _ytd_sign  = "▲" if (_ytd or 0) >= 0 else "▼"
+                _ytd_str   = f"{_ytd_sign} {abs(_ytd or 0):.2f}%" if _ytd is not None else "—"
+                _mkt_str   = _brl_intl(_mkt, 0) if _mkt > 0 else "—"
 
-                st.markdown(f"""
-<div class="fund-card">
-  <div class="fund-header">
-    <div>
-      <div class="fund-ticker">🌍 {_html.escape(_tk)}</div>
-      <div class="fund-name">{_html.escape((_d.get("name") or _tk)[:45])}</div>
-      {f'<div class="fund-name" style="margin-top:2px;color:#6395ca;">{_html.escape(_cat)}</div>' if _cat else ''}
-    </div>
-    <div>
-      <div class="fund-price">US$ {_br(_pusd)}</div>
-      <div class="fund-price" style="font-size:0.80rem;">R$ {_br(_pbrl)}</div>
-      <div class="{_chg_cls}">{_sign_chg} {abs(_chg):.2f}% hoje</div>
-    </div>
-  </div>
-  {_fund_sec("Posição na Carteira")}
-  {_fund_row("Quantidade",        f"{_qty:,.4f} cotas")}
-  {_fund_row("Custo total",       _brl_intl(_cost, 0))}
-  {_fund_row("Valor de mercado",  _brl_intl(_mkt, 0))}
-  {_fund_row("Resultado",         f"{_sign_res} {_brl_intl(abs(_res), 0)} ({abs(_res_pct):.1f}%)", _res_cls)}
-  {_fund_sec("Dados de Mercado (USD)")}
-  {_fund_row("Preço atual",       f"US$ {_br(_pusd)}")}
-  {_fund_row("Mín. 52 semanas",   f"US$ {_br(_wkl)}" if _wkl else "—")}
-  {_fund_row("Máx. 52 semanas",   f"US$ {_br(_wkh)}" if _wkh else "—")}
-  {_fund_row("Retorno 12m",       f"{('▲ ' if (_ytd or 0) >= 0 else '▼ ')}{abs(_ytd or 0):.2f}%" if _ytd is not None else "—", "fund-val-pos" if (_ytd or 0) >= 0 else "fund-val-neg")}
-  {_fund_sec("Características do Fundo")}
-  {_fund_row("Taxa de adm. (TER)", f"{_exp:.2f}%" if _exp else "—")}
-  {_fund_row("AUM (patrimônio)",  _aum_str)}
-  {_fund_row("Câmbio USD/BRL",    f"R$ {_usd_brl:.4f}")}
-</div>
-""", unsafe_allow_html=True)
+                # Monta HTML por concatenação — evita f-string aninhada que quebra Streamlit
+                _card = (
+                    '<div class="fund-card">'
+                    + '<div class="fund-ticker">🌍 ' + _html.escape(_tk) + '</div>'
+                    + '<div class="fund-name">' + _html.escape(_name_str) + '</div>'
+                    + ('<div class="fund-name" style="color:#6395ca;margin-top:2px;">'
+                       + _html.escape(_cat) + '</div>' if _cat else '')
+                    + f'<div class="fund-price" style="margin:8px 0 2px 0;">'
+                    + f'US$ {_br(_pusd)} &nbsp;·&nbsp; R$ {_br(_pbrl)}</div>'
+                    + f'<div class="{_chg_cls}" style="margin-bottom:10px;">'
+                    + f'{_sign_chg} {abs(_chg):.2f}% hoje</div>'
+                    + _fund_sec("Posição na Carteira")
+                    + _fund_row("Quantidade",      f"{_qty:,.4f} cotas")
+                    + _fund_row("Custo total",      _brl_intl(_cost, 0))
+                    + _fund_row("Valor de mercado", _mkt_str)
+                    + _fund_row("Resultado",
+                                f"{_sign_res} {_brl_intl(abs(_res), 0)} ({abs(_res_pct):.1f}%)",
+                                _res_cls)
+                    + _fund_sec("Dados de Mercado (USD)")
+                    + _fund_row("Preço atual",      f"US$ {_br(_pusd)}")
+                    + (_fund_row("Mín. 52 semanas", f"US$ {_br(_wkl)}") if _wkl else "")
+                    + (_fund_row("Máx. 52 semanas", f"US$ {_br(_wkh)}") if _wkh else "")
+                    + _fund_row("Retorno 12m",       _ytd_str, _ytd_cls)
+                    + _fund_sec("Características")
+                    + (_fund_row("Taxa de adm. (TER)", f"{_exp:.2f}%") if _exp else "")
+                    + (_fund_row("AUM",               _aum_str) if _aum else "")
+                    + _fund_row("Câmbio USD/BRL",     f"R$ {_usd_brl:.4f}")
+                    + '</div>'
+                )
+                st.markdown(_card, unsafe_allow_html=True)
 
         st.divider()
         st.caption(
-            f"📌 Preços e dados de fundo: **Yahoo Finance** (cache 10 min) · "
-            f"Câmbio: **USDBRL=X** via Yahoo Finance · "
+            f"📌 Preços: **Yahoo Finance** via yf.download() (cache 10 min) · "
+            f"Câmbio: **USDBRL=X** · "
             f"Atualizado em {datetime.now().strftime('%d/%m/%Y %H:%M')} · "
             "**Esta análise não constitui recomendação de investimento.**"
         )
