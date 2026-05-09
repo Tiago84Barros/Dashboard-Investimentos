@@ -1,7 +1,7 @@
 """
-Ponto de entrada — redireciona imediatamente para o Dashboard Global.
-O item "app" é ocultado do sidebar via CSS em cada page.
+Ponto de entrada — abre o Dashboard unificado.
+O Dashboard original agora recebe Brasil + Nomad via endpoint /portfolio.
 """
 import streamlit as st
 
-st.switch_page("pages/0_Dashboard_Global.py")
+st.switch_page("pages/1_Dashboard.py")
