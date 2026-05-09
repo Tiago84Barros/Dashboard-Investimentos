@@ -1041,31 +1041,55 @@ st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
 # SECTION 5 — Distribuição do Portfólio
 # ──────────────────────────────────────────────────────────────────────────────
 
-st.markdown("### 🥧 Distribuição do Portfólio")
-
 # ── Paletas e mapeamentos ─────────────────────────────────────────────────────
 
 _TIPO_LABELS = {
     "stock":      "Ações",
     "fii":        "FII",
-    "etf":        "ETF (Brasil)",
+    "etf":        "ETF Brasil",
     "tesouro":    "Tesouro Direto",
     "renda_fixa": "Renda Fixa",
 }
 _TIPO_COLORS = {
     "Ações":              "#4C9BE8",
     "FII":                "#E84C9B",
-    "ETF (Brasil)":       "#F5A623",
+    "ETF Brasil":         "#F5A623",
+    "ETF (Brasil)":       "#F5A623",   # alias de compatibilidade
     "ETF Internacional":  "#63cab7",
     "Tesouro Direto":     "#2ECC71",
     "Renda Fixa":         "#A855F7",
+    "Outros":             "#8b9ab0",
+}
+
+_INTL_TICKERS = {
+    "SPY", "IEFA", "SGOV", "TFLO", "QQQ",
+    "VOO", "IVV", "VTI", "VEA", "BND", "AGG",
 }
 
 def _tipo_label_dash(row) -> str:
-    """Diferencia ETF BR de ETF Internacional pelo campo currency."""
-    if row.get("asset_type") == "etf" and row.get("currency", "BRL") == "USD":
-        return "ETF Internacional"
-    return _TIPO_LABELS.get(row.get("asset_type", ""), "Outros")
+    """
+    Diferencia ETF BR de ETF Internacional.
+    Um ETF é "Internacional" se currency == USD,
+    original_currency == USD, country == US,
+    source == nomad, ou ticker estiver na lista de ETFs internacionais.
+    """
+    asset_type = str(row.get("asset_type", "")).lower().strip()
+    if asset_type == "etf":
+        currency          = str(row.get("currency",          "BRL")).upper().strip()
+        original_currency = str(row.get("original_currency", "")).upper().strip()
+        country           = str(row.get("country",           "")).upper().strip()
+        source            = str(row.get("source",            "")).lower().strip()
+        ticker            = str(row.get("ticker",            "")).upper().strip()
+        if (
+            currency == "USD"
+            or original_currency == "USD"
+            or country == "US"
+            or source == "nomad"
+            or ticker in _INTL_TICKERS
+        ):
+            return "ETF Internacional"
+        return "ETF Brasil"
+    return _TIPO_LABELS.get(asset_type, "Outros")
 
 # Paleta para gráfico dinâmico (até 12 fatias)
 _PALETTE = [
@@ -1104,21 +1128,53 @@ def _make_pie(labels, values, colors=None) -> go.Figure:
     )
     return fig
 
-# ── Pizza: Distribuição por tipo de investimento ───────────────────────────────
+# ── Distribuição por tipo de investimento (pizza + barra) ────────────────────
 
-st.markdown("**Por tipo de investimento**")
-_gap1, _col_pie, _gap2 = st.columns([1, 3, 1])
+st.markdown("### 🟠 Distribuição do Portfólio")
+st.caption("Por tipo de investimento, com ETF Brasil e ETF Internacional separados.")
+
+_col_pie, _col_bar = st.columns([1, 1])
+
+_df_tipo = df.copy()
+_df_tipo["tipo"] = _df_tipo.apply(_tipo_label_dash, axis=1)
+
+_tipo_dist = (
+    _df_tipo.groupby("tipo")["gross_cost"]
+    .sum()
+    .reset_index()
+    .query("gross_cost > 0")
+    .sort_values("gross_cost", ascending=False)
+)
+
+_tipo_colors = [_TIPO_COLORS.get(t, "#8b9ab0") for t in _tipo_dist["tipo"]]
+
 with _col_pie:
-    _df_tipo = df.copy()
-    _df_tipo["tipo"] = _df_tipo.apply(_tipo_label_dash, axis=1)
-    _tipo_dist = (
-        _df_tipo.groupby("tipo")["gross_cost"].sum()
-                .reset_index()
-                .query("gross_cost > 0")
-                .sort_values("gross_cost", ascending=False)
+    st.markdown("**Por tipo de investimento**")
+    fig_tipo = _make_pie(
+        _tipo_dist["tipo"].tolist(),
+        _tipo_dist["gross_cost"].tolist(),
+        _tipo_colors,
     )
-    _tipo_colors_list = [_TIPO_COLORS.get(t, "#8b9ab0") for t in _tipo_dist["tipo"]]
-    st.plotly_chart(
-        _make_pie(_tipo_dist["tipo"].tolist(), _tipo_dist["gross_cost"].tolist(), _tipo_colors_list),
-        use_container_width=True,
+    st.plotly_chart(fig_tipo, use_container_width=True)
+
+with _col_bar:
+    st.markdown("**Valores por tipo de investimento**")
+    fig_tipo_bar = go.Figure()
+    fig_tipo_bar.add_trace(go.Bar(
+        x=_tipo_dist["tipo"],
+        y=_tipo_dist["gross_cost"],
+        marker_color=_tipo_colors,
+        text=[_brs(v, 0) for v in _tipo_dist["gross_cost"]],
+        textposition="auto",
+        hovertemplate="%{x}<br>R$ %{y:,.0f}<extra></extra>",
+    ))
+    fig_tipo_bar.update_layout(
+        height=420,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(t=20, b=35, l=20, r=20),
+        xaxis=dict(color="#c8d4e0"),
+        yaxis=dict(color="#8b9ab0", gridcolor="rgba(255,255,255,0.06)"),
+        showlegend=False,
     )
+    st.plotly_chart(fig_tipo_bar, use_container_width=True)
