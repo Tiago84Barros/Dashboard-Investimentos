@@ -1,18 +1,20 @@
 """
-Serviço de carteira — duas estratégias:
+Serviço de carteira — visão global Brasil + internacional.
 
-1. SNAPSHOT (preferencial)
-   Se existirem registros em xp_positions, usa o snapshot mais recente
-   para quantidades/valores. O custo médio é calculado a partir das
-   transações da B3 (quando disponíveis) para manter o YoC correto.
+1. SNAPSHOT XP, preferencial para a carteira nacional.
+2. TRANSAÇÕES, fallback quando não há snapshot XP.
+3. NOMAD, sempre incorporada ao resultado final quando houver transações nomad-*.
 
-2. TRANSAÇÕES (fallback)
-   Reconstrói posições a partir do histórico de compras/vendas da B3.
-   Usado enquanto nenhum relatório XP foi importado.
+A carteira internacional da Nomad é convertida para BRL na camada de portfólio para
+que Dashboard, Carteira, Análise de Risco, Distribuição e demais visões trabalhem
+com um único portfólio global em reais.
 """
+from __future__ import annotations
+
 from collections import defaultdict
 from decimal import Decimal
 
+import requests
 from sqlalchemy import func as sqlfunc
 from sqlalchemy.orm import Session
 
@@ -21,27 +23,31 @@ from app.db.models.xp_position import XPPosition
 from app.services.sector_data import get_sector
 from app.api.v1.endpoints.exclusions import _load as _load_exclusions
 
-# ── Constantes ────────────────────────────────────────────────────────────────
-
-_BUY_TYPES   = {"buy"}
-_SELL_TYPES  = {"sell"}
+_BUY_TYPES = {"buy"}
+_SELL_TYPES = {"sell"}
 _SPLIT_TYPES = {"split"}
 
 _MIN_POSITION_VALUE = Decimal("50.00")
-
-# Prioridade dentro do mesmo dia: buys/splits ANTES de sells
 _TYPE_PRIORITY = {"buy": 0, "split": 0, "transfer_in": 1, "transfer_out": 1, "sell": 2}
+_TICKER_RENAMES: dict[str, str] = {"MRFG3": "MBRF3"}
 
-# Renomeações corporativas de ticker (ticker antigo → ticker novo)
-_TICKER_RENAMES: dict[str, str] = {
-    "MRFG3": "MBRF3",  # Marfrig → Marfrig Global Foods
+_USD_BRL_FALLBACK = Decimal("5.70")
+_US_ETF_NAMES: dict[str, str] = {
+    "SPY": "SPDR S&P 500 ETF Trust",
+    "IEFA": "iShares Core MSCI EAFE ETF",
+    "SGOV": "iShares 0-3 Month Treasury Bond ETF",
+    "TFLO": "iShares Treasury Floating Rate Bond ETF",
+    "QQQ": "Invesco QQQ Trust",
+    "VTI": "Vanguard Total Stock Market ETF",
+    "VEA": "Vanguard FTSE Developed Markets ETF",
+    "BND": "Vanguard Total Bond Market ETF",
+    "AGG": "iShares Core U.S. Aggregate Bond ETF",
+    "IVV": "iShares Core S&P 500 ETF",
+    "VOO": "Vanguard S&P 500 ETF",
 }
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
-
 def _base_ticker(ticker: str) -> str:
-    """Remove sufixo F (fracionário) para consolidar com o lote principal."""
     t = ticker.upper().strip()
     if t.endswith("11F"):
         return t[:-1]
@@ -50,42 +56,70 @@ def _base_ticker(ticker: str) -> str:
     return t
 
 
-def _costs_from_transactions(db: Session) -> dict[str, Decimal]:
-    """
-    Calcula custo total (gross_cost) por ticker-base a partir das transações B3.
-    Retorna {ticker_base: gross_cost}.
-    """
-    transactions = (
-        db.query(Transaction)
-        .order_by(Transaction.date.asc(), Transaction.id.asc())
-        .all()
-    )
-    transactions = sorted(
-        transactions,
-        key=lambda t: (t.date, _TYPE_PRIORITY.get(t.type, 1), t.id),
-    )
+def _current_usd_brl() -> Decimal:
+    try:
+        import yfinance as yf
+        df = yf.download("USDBRL=X", period="5d", interval="1d", auto_adjust=True, progress=False)
+        if not df.empty:
+            close = df["Close"]
+            if hasattr(close, "dropna"):
+                return Decimal(str(float(close.dropna().iloc[-1])))
+    except Exception:
+        pass
+    return _USD_BRL_FALLBACK
 
-    raw: dict[int, dict] = defaultdict(
-        lambda: {"ticker": "", "quantity": Decimal("0"), "gross_cost": Decimal("0")}
-    )
+
+def _current_us_prices(tickers: list[str]) -> dict[str, Decimal]:
+    if not tickers:
+        return {}
+    try:
+        import yfinance as yf
+        df = yf.download(" ".join(tickers), period="5d", interval="1d", auto_adjust=True, progress=False)
+        if df.empty:
+            return {}
+        is_multi = hasattr(df.columns, "nlevels") and df.columns.nlevels > 1
+        result: dict[str, Decimal] = {}
+        for ticker in tickers:
+            try:
+                close = df["Close"][ticker] if is_multi else df["Close"]
+                close = close.dropna()
+                if len(close):
+                    result[ticker] = Decimal(str(float(close.iloc[-1])))
+            except Exception:
+                continue
+        return result
+    except Exception:
+        return {}
+
+
+def _costs_from_transactions(db: Session) -> dict[str, Decimal]:
+    """Calcula custo total por ticker-base a partir das transações nacionais em BRL."""
+    transactions = db.query(Transaction).order_by(Transaction.date.asc(), Transaction.id.asc()).all()
+    transactions = sorted(transactions, key=lambda t: (t.date, _TYPE_PRIORITY.get(t.type, 1), t.id))
+
+    raw: dict[int, dict] = defaultdict(lambda: {"ticker": "", "quantity": Decimal("0"), "gross_cost": Decimal("0")})
 
     for tx in transactions:
+        if str(tx.external_id or "").startswith("nomad-"):
+            continue
         bucket = raw[tx.asset_id]
         bucket["ticker"] = tx.asset.ticker
-        qty   = Decimal(str(tx.quantity or 0))
-        total = Decimal(str(tx.total    or 0))
+        qty = Decimal(str(tx.quantity or 0))
+        total = Decimal(str(tx.total or 0))
 
         if tx.type in _BUY_TYPES:
-            bucket["quantity"]   += qty
+            bucket["quantity"] += qty
             bucket["gross_cost"] += total
         elif tx.type in _SELL_TYPES:
             if bucket["quantity"] > 0 and qty > 0:
-                avg      = bucket["gross_cost"] / bucket["quantity"]
+                avg = bucket["gross_cost"] / bucket["quantity"]
                 sold_qty = min(qty, bucket["quantity"])
                 bucket["gross_cost"] -= avg * sold_qty
             bucket["quantity"] -= qty
-            if bucket["quantity"]   < 0: bucket["quantity"]   = Decimal("0")
-            if bucket["gross_cost"] < 0: bucket["gross_cost"] = Decimal("0")
+            if bucket["quantity"] < 0:
+                bucket["quantity"] = Decimal("0")
+            if bucket["gross_cost"] < 0:
+                bucket["gross_cost"] = Decimal("0")
         elif tx.type in _SPLIT_TYPES:
             bucket["quantity"] += qty
 
@@ -95,63 +129,49 @@ def _costs_from_transactions(db: Session) -> dict[str, Decimal]:
             base = _base_ticker(item["ticker"])
             base = _TICKER_RENAMES.get(base, base)
             result[base] = result.get(base, Decimal("0")) + item["gross_cost"]
-
     return result
 
 
-# ── Estratégia 1: Snapshot XP ─────────────────────────────────────────────────
-
 def _build_from_xp_snapshot(db: Session, report_date) -> list[dict]:
-    positions = (
-        db.query(XPPosition)
-        .filter(XPPosition.report_date == report_date)
-        .all()
-    )
-
-    # Consolida por ticker-base (Ações + Empréstimos do mesmo papel)
+    positions = db.query(XPPosition).filter(XPPosition.report_date == report_date).all()
     by_ticker: dict[str, dict] = {}
+
     for pos in positions:
-        base   = _base_ticker(pos.ticker)
-        base   = _TICKER_RENAMES.get(base, base)
-        qty    = Decimal(str(pos.quantity      or 0))
-        mval   = Decimal(str(pos.market_value  or 0))
+        base = _TICKER_RENAMES.get(_base_ticker(pos.ticker), _base_ticker(pos.ticker))
+        qty = Decimal(str(pos.quantity or 0))
+        mval = Decimal(str(pos.market_value or 0))
         invval = Decimal(str(pos.invested_value or 0))
 
         if base not in by_ticker:
             by_ticker[base] = {
-                "ticker":        base,
-                "asset_name":    pos.asset_name or base,
-                "asset_type":    pos.asset_type or "stock",
-                "currency":      pos.currency   or "BRL",
-                "country":       pos.country    or "BR",
-                "quantity":      qty,
-                "market_value":  mval,
+                "ticker": base,
+                "asset_name": pos.asset_name or base,
+                "asset_type": pos.asset_type or "stock",
+                "currency": pos.currency or "BRL",
+                "country": pos.country or "BR",
+                "quantity": qty,
+                "market_value": mval,
                 "invested_value": invval,
             }
         else:
-            by_ticker[base]["quantity"]       += qty
-            by_ticker[base]["market_value"]   += mval
+            by_ticker[base]["quantity"] += qty
+            by_ticker[base]["market_value"] += mval
             by_ticker[base]["invested_value"] += invval
-            # Mantém nome do ticker sem F
             if not pos.ticker.upper().endswith("F"):
                 by_ticker[base]["asset_name"] = pos.asset_name or base
                 by_ticker[base]["asset_type"] = pos.asset_type or "stock"
 
-    # Custo a partir das transações B3
     cost_map = _costs_from_transactions(db)
-
     excluded = set(_load_exclusions())
-    result   = []
+    result = []
 
     for base, item in by_ticker.items():
         if base in excluded:
             continue
-
         quantity = item["quantity"]
         if quantity <= Decimal("0"):
             continue
 
-        # Custo: transações B3 > invested_value (Tesouro/RF) > market_value
         if base in cost_map and cost_map[base] > 0:
             gross_cost = cost_map[base]
         elif item["invested_value"] > 0:
@@ -163,125 +183,188 @@ def _build_from_xp_snapshot(db: Session, report_date) -> list[dict]:
             continue
 
         avg_price = gross_cost / quantity if quantity > 0 else Decimal("0")
-        sector    = get_sector(base, item["asset_type"])
+        sector = get_sector(base, item["asset_type"])
 
         result.append({
-            "ticker":       base,
-            "asset_name":   item["asset_name"],
-            "asset_type":   item["asset_type"],
-            "sector":       sector,
-            "currency":     item["currency"],
-            "country":      item["country"],
-            "quantity":     float(round(quantity,               2)),
-            "avg_price":    float(round(avg_price,              4)),
-            "gross_cost":   float(round(gross_cost,             2)),
-            "market_value": float(round(item["market_value"],   2)),
+            "ticker": base,
+            "asset_name": item["asset_name"],
+            "asset_type": item["asset_type"],
+            "sector": sector,
+            "currency": "BRL",
+            "country": item["country"],
+            "quantity": float(round(quantity, 2)),
+            "avg_price": float(round(avg_price, 4)),
+            "gross_cost": float(round(gross_cost, 2)),
+            "market_value": float(round(item["market_value"], 2)),
         })
 
     result.sort(key=lambda x: -x["gross_cost"])
     return result
 
 
-# ── Estratégia 2: apenas transações B3 (fallback) ────────────────────────────
-
 def _build_from_transactions(db: Session) -> list[dict]:
-    transactions = (
-        db.query(Transaction)
-        .order_by(Transaction.date.asc(), Transaction.id.asc())
-        .all()
-    )
-    transactions = sorted(
-        transactions,
-        key=lambda t: (t.date, _TYPE_PRIORITY.get(t.type, 1), t.id),
-    )
+    transactions = db.query(Transaction).order_by(Transaction.date.asc(), Transaction.id.asc()).all()
+    transactions = sorted(transactions, key=lambda t: (t.date, _TYPE_PRIORITY.get(t.type, 1), t.id))
 
-    raw: dict[int, dict] = defaultdict(
-        lambda: {
-            "ticker": "", "asset_name": "", "asset_type": "",
-            "currency": "", "country": "",
-            "quantity": Decimal("0"), "gross_cost": Decimal("0"),
-        }
-    )
+    raw: dict[int, dict] = defaultdict(lambda: {
+        "ticker": "", "asset_name": "", "asset_type": "", "currency": "", "country": "",
+        "quantity": Decimal("0"), "gross_cost": Decimal("0"),
+    })
 
     for tx in transactions:
+        if str(tx.external_id or "").startswith("nomad-"):
+            continue
         bucket = raw[tx.asset_id]
-        bucket["ticker"]     = tx.asset.ticker
+        bucket["ticker"] = tx.asset.ticker
         bucket["asset_name"] = tx.asset.name
         bucket["asset_type"] = tx.asset.type
-        bucket["currency"]   = tx.asset.currency
-        bucket["country"]    = tx.asset.country
-
-        qty   = Decimal(str(tx.quantity or 0))
-        total = Decimal(str(tx.total    or 0))
+        bucket["currency"] = tx.asset.currency
+        bucket["country"] = tx.asset.country
+        qty = Decimal(str(tx.quantity or 0))
+        total = Decimal(str(tx.total or 0))
 
         if tx.type in _BUY_TYPES:
-            bucket["quantity"]   += qty
+            bucket["quantity"] += qty
             bucket["gross_cost"] += total
         elif tx.type in _SELL_TYPES:
             if bucket["quantity"] > 0 and qty > 0:
-                avg      = bucket["gross_cost"] / bucket["quantity"]
+                avg = bucket["gross_cost"] / bucket["quantity"]
                 sold_qty = min(qty, bucket["quantity"])
                 bucket["gross_cost"] -= avg * sold_qty
             bucket["quantity"] -= qty
-            if bucket["quantity"]   < 0: bucket["quantity"]   = Decimal("0")
-            if bucket["gross_cost"] < 0: bucket["gross_cost"] = Decimal("0")
+            if bucket["quantity"] < 0:
+                bucket["quantity"] = Decimal("0")
+            if bucket["gross_cost"] < 0:
+                bucket["gross_cost"] = Decimal("0")
         elif tx.type in _SPLIT_TYPES:
             bucket["quantity"] += qty
 
-    # Consolida fracionários (BBAS3F → BBAS3)
     consolidated: dict[str, dict] = {}
     for item in raw.values():
-        if item["quantity"] <= Decimal("0.001"):
+        if item["quantity"] <= Decimal("0.001") or item["gross_cost"] < _MIN_POSITION_VALUE:
             continue
-        if item["gross_cost"] < _MIN_POSITION_VALUE:
-            continue
-        base = _base_ticker(item["ticker"])
-        base = _TICKER_RENAMES.get(base, base)
+        base = _TICKER_RENAMES.get(_base_ticker(item["ticker"]), _base_ticker(item["ticker"]))
         if base not in consolidated:
             consolidated[base] = {**item, "ticker": base}
         else:
-            consolidated[base]["quantity"]   += item["quantity"]
+            consolidated[base]["quantity"] += item["quantity"]
             consolidated[base]["gross_cost"] += item["gross_cost"]
             if not item["ticker"].endswith("F"):
                 consolidated[base]["asset_name"] = item["asset_name"]
                 consolidated[base]["asset_type"] = item["asset_type"]
 
     excluded = set(_load_exclusions())
-    result   = []
+    result = []
 
     for base, item in consolidated.items():
         if base in excluded:
             continue
-        quantity   = item["quantity"]
+        quantity = item["quantity"]
         gross_cost = item["gross_cost"]
-        avg_price  = gross_cost / quantity if quantity > 0 else Decimal("0")
-        sector     = get_sector(base, item["asset_type"])
-
+        avg_price = gross_cost / quantity if quantity > 0 else Decimal("0")
+        sector = get_sector(base, item["asset_type"])
         result.append({
-            "ticker":     base,
+            "ticker": base,
             "asset_name": item["asset_name"],
             "asset_type": item["asset_type"],
-            "sector":     sector,
-            "currency":   item["currency"],
-            "country":    item["country"],
-            "quantity":     float(round(quantity,   2)),
-            "avg_price":    float(round(avg_price,  4)),
-            "gross_cost":   float(round(gross_cost, 2)),
-            "market_value": 0.0,  # não disponível via transações
+            "sector": sector,
+            "currency": "BRL",
+            "country": item["country"],
+            "quantity": float(round(quantity, 2)),
+            "avg_price": float(round(avg_price, 4)),
+            "gross_cost": float(round(gross_cost, 2)),
+            "market_value": 0.0,
         })
 
     result.sort(key=lambda x: -x["gross_cost"])
     return result
 
 
-# ── Ponto de entrada público ──────────────────────────────────────────────────
+def _build_nomad_positions(db: Session) -> list[dict]:
+    """Consolida transações Nomad em USD e devolve posições convertidas para BRL."""
+    txs = (
+        db.query(Transaction)
+        .filter(Transaction.external_id.like("nomad-%"))
+        .order_by(Transaction.date.asc(), Transaction.id.asc())
+        .all()
+    )
+    if not txs:
+        return []
+
+    raw: dict[str, dict] = defaultdict(lambda: {
+        "ticker": "", "asset_name": "", "asset_type": "etf", "quantity": Decimal("0"), "gross_cost_usd": Decimal("0"),
+    })
+
+    for tx in txs:
+        ticker = (tx.asset.ticker or "").upper().strip()
+        if not ticker:
+            continue
+        bucket = raw[ticker]
+        bucket["ticker"] = ticker
+        bucket["asset_name"] = tx.asset.name or _US_ETF_NAMES.get(ticker, ticker)
+        bucket["asset_type"] = tx.asset.type or "etf"
+        qty = Decimal(str(tx.quantity or 0))
+        total = Decimal(str(tx.total or 0))
+        if tx.type in _BUY_TYPES:
+            bucket["quantity"] += qty
+            bucket["gross_cost_usd"] += total
+        elif tx.type in _SELL_TYPES:
+            if bucket["quantity"] > 0 and qty > 0:
+                avg = bucket["gross_cost_usd"] / bucket["quantity"]
+                sold_qty = min(qty, bucket["quantity"])
+                bucket["gross_cost_usd"] -= avg * sold_qty
+            bucket["quantity"] -= qty
+            if bucket["quantity"] < 0:
+                bucket["quantity"] = Decimal("0")
+            if bucket["gross_cost_usd"] < 0:
+                bucket["gross_cost_usd"] = Decimal("0")
+
+    usd_brl = _current_usd_brl()
+    current_prices = _current_us_prices(list(raw.keys()))
+    result = []
+    excluded = set(_load_exclusions())
+
+    for ticker, item in raw.items():
+        if ticker in excluded:
+            continue
+        quantity = item["quantity"]
+        gross_cost_usd = item["gross_cost_usd"]
+        if quantity <= Decimal("0.000001") or gross_cost_usd <= 0:
+            continue
+        gross_cost_brl = gross_cost_usd * usd_brl
+        avg_price_brl = gross_cost_brl / quantity if quantity > 0 else Decimal("0")
+        price_usd = current_prices.get(ticker)
+        market_value_brl = (price_usd * quantity * usd_brl) if price_usd else gross_cost_brl
+
+        result.append({
+            "ticker": ticker,
+            "asset_name": item["asset_name"],
+            "asset_type": item["asset_type"] or "etf",
+            "sector": "ETF - Internacional",
+            "currency": "BRL",
+            "country": "US",
+            "quantity": float(round(quantity, 6)),
+            "avg_price": float(round(avg_price_brl, 4)),
+            "gross_cost": float(round(gross_cost_brl, 2)),
+            "market_value": float(round(market_value_brl, 2)),
+            "source": "nomad",
+            "original_currency": "USD",
+            "gross_cost_usd": float(round(gross_cost_usd, 2)),
+            "fx_rate": float(round(usd_brl, 4)),
+        })
+
+    result.sort(key=lambda x: -x["gross_cost"])
+    return result
+
 
 def build_portfolio_positions(db: Session) -> list[dict]:
-    """
-    Retorna posições ativas.
-    Usa snapshot XP se disponível; caso contrário reconstrói via transações B3.
-    """
+    """Retorna posições ativas globais: Brasil + Nomad internacional convertida para BRL."""
     latest_date = db.query(sqlfunc.max(XPPosition.report_date)).scalar()
     if latest_date:
-        return _build_from_xp_snapshot(db, latest_date)
-    return _build_from_transactions(db)
+        base = _build_from_xp_snapshot(db, latest_date)
+    else:
+        base = _build_from_transactions(db)
+    nomad = _build_nomad_positions(db)
+    merged = [*base, *nomad]
+    merged.sort(key=lambda x: -float(x.get("gross_cost") or 0))
+    return merged
