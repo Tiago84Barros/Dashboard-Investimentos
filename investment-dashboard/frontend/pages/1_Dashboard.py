@@ -403,6 +403,30 @@ resultado_pct = (resultado_abs / total_cost * 100) if total_cost > 0 else 0.0
 
 n_ativos = len(df)
 
+# ── Split Brasil / Internacional ───────────────────────────────────────────────
+_INTL_SET_DASH = {
+    "SPY", "IEFA", "SGOV", "TFLO", "QQQ",
+    "VOO", "IVV", "VTI", "VEA", "BND", "AGG",
+}
+
+def _is_intl_row(row) -> bool:
+    """Retorna True se a posição é um ETF internacional (Nomad/exterior)."""
+    if str(row.get("asset_type", "")).lower() != "etf":
+        return False
+    return (
+        str(row.get("currency",          "BRL")).upper() == "USD"
+        or str(row.get("original_currency", "")).upper() == "USD"
+        or str(row.get("country",           "")).upper() == "US"
+        or str(row.get("source",            "")).lower() == "nomad"
+        or str(row.get("ticker",            "")).upper() in _INTL_SET_DASH
+    )
+
+_mask_intl   = df.apply(_is_intl_row, axis=1)
+_market_intl = float(df.loc[_mask_intl,  "market_value"].sum())
+_market_br   = float(df.loc[~_mask_intl, "market_value"].sum())
+_pct_intl    = (_market_intl / patrimonio * 100) if patrimonio > 0 else 0.0
+_pct_br      = (_market_br   / patrimonio * 100) if patrimonio > 0 else 0.0
+
 # Proventos
 df_inc = pd.DataFrame(incomes) if incomes else pd.DataFrame()
 renda_total = 0.0
@@ -492,6 +516,16 @@ st.markdown(f"""
     <div class="kpi-label">Nº de Ativos</div>
     <div class="kpi-value kpi-neu">{n_ativos}</div>
     <div class="kpi-sub">N efetivo: {n_efetivo}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">🇧🇷 Brasil</div>
+    <div class="kpi-value">{_brs(_market_br, 0)}</div>
+    <div class="kpi-sub">{_pct(_pct_br)} do patrimônio</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">🌍 Exterior</div>
+    <div class="kpi-value">{_brs(_market_intl, 0)}</div>
+    <div class="kpi-sub">{_pct(_pct_intl)} do patrimônio</div>
   </div>
 </div>
 """, unsafe_allow_html=True)
