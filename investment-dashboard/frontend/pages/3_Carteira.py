@@ -414,7 +414,7 @@ st.markdown(f"""
   <div class="kpi-card">
     <div class="kpi-label">Retorno sobre custo</div>
     <div class="kpi-value">{_br(sub_retorno)}%</div>
-    <div class="kpi-sub">renda ÷ valor investido</div>
+    <div class="kpi-sub">renda recebida ÷ custo investido</div>
   </div>
 </div>
 """, unsafe_allow_html=True)
@@ -687,13 +687,17 @@ for atype in ordem:
     label, _, color = TYPE_CONFIG.get(atype, (atype.upper(), "badge-outro", "#8b9ab0"))
     grupo_total = grupo["gross_cost"].sum()
     grupo_peso  = grupo_total / total * 100
+    grupo_renda = grupo["renda_recebida"].sum()
+    grupo_yoc   = (grupo_renda / grupo_total * 100) if grupo_total > 0 else 0.0
     n = len(grupo)
+
+    yoc_info = f'&nbsp;·&nbsp; Ret. s/ custo {_br(grupo_yoc)}%' if grupo_renda > 0 else ''
 
     html_parts.append(
         f'<div class="group-title" style="border-left-color:{color}">'
         f'{label}'
         f'<span class="group-info">'
-        f'{n} ativo{"s" if n > 1 else ""} &nbsp;·&nbsp; {_brs(grupo_total, 0)} &nbsp;·&nbsp; {_br(grupo_peso, 1)}% da carteira'
+        f'{n} ativo{"s" if n > 1 else ""} &nbsp;·&nbsp; {_brs(grupo_total, 0)} &nbsp;·&nbsp; {_br(grupo_peso, 1)}% da carteira{yoc_info}'
         f'</span></div>'
     )
     html_parts.append('<div class="company-grid">')
