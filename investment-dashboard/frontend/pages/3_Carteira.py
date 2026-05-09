@@ -265,11 +265,11 @@ df["peso"] = df["gross_cost"] / total * 100
 # ── Preços ao vivo (Yahoo Finance direto — sem backend) ───────────────────────
 _tickers_br = tuple(sorted(
     r["ticker"] for r in portfolio
-    if r.get("asset_type") in _TRADEABLE and r.get("currency", "BRL") != "USD"
+    if r.get("asset_type") in _TRADEABLE and not _is_intl_etf(r)
 ))
 _tickers_us = tuple(sorted(
     r["ticker"] for r in portfolio
-    if r.get("asset_type") in _TRADEABLE and r.get("currency", "BRL") == "USD"
+    if r.get("asset_type") in _TRADEABLE and _is_intl_etf(r)
 ))
 prices = load_prices(_tickers_br, _tickers_us)   # {ticker: {price, change_pct}}
 
@@ -319,11 +319,34 @@ TIPO_LABEL_MAP = {
     "tesouro":    "Tesouro Direto",
     "renda_fixa": "Renda Fixa",
 }
-# Para ETFs internacionais (USD), mostramos label diferente
+
+# Tickers internacionais conhecidos (Nomad / USD) — detectados mesmo sem currency=USD
+_INTL_TICKERS_SET = {
+    "SPY", "IEFA", "SGOV", "TFLO", "QQQ",
+    "VOO", "IVV", "VTI", "VEA", "BND", "AGG",
+}
+
+def _is_intl_etf(row) -> bool:
+    """
+    Retorna True se o ativo é um ETF internacional (USD / Nomad).
+    Aceita qualquer combinação de indicadores: currency, original_currency,
+    country, source ou ticker hardcoded — para robustez com dados importados.
+    """
+    if str(row.get("asset_type", "")).lower() != "etf":
+        return False
+    return (
+        str(row.get("currency",          "BRL")).upper() == "USD"
+        or str(row.get("original_currency", "")).upper() == "USD"
+        or str(row.get("country",           "")).upper() == "US"
+        or str(row.get("source",            "")).lower() == "nomad"
+        or str(row.get("ticker",            "")).upper() in _INTL_TICKERS_SET
+    )
+
 def _tipo_label(row) -> str:
-    if row.get("asset_type") == "etf" and row.get("currency", "BRL") == "USD":
+    if _is_intl_etf(row):
         return "ETF Internacional"
     return TIPO_LABEL_MAP.get(row.get("asset_type", ""), "Outros")
+
 df["tipo_label"] = df.apply(_tipo_label, axis=1)
 
 # ── Filtros ────────────────────────────────────────────────────────────────────
@@ -518,7 +541,7 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
     change_pct_day  = _safe(row.get("change_pct_day"))
     has_live        = bool(row.get("has_live", False))
     price_usd       = _safe(row.get("price_usd", 0.0))
-    is_intl         = (str(row.get("currency", "BRL")) == "USD")
+    is_intl         = _is_intl_etf(row)
     peso            = gross_cost / total_patrimonio * 100 if total_patrimonio > 0 else 0.0
 
     _group = "etf_intl" if (atype == "etf" and is_intl) else atype
@@ -645,7 +668,7 @@ html_parts: list[str] = []
 
 # Cria chave de agrupamento: ETFs internacionais (USD) ficam em grupo separado
 def _group_key(row) -> str:
-    if row["asset_type"] == "etf" and row.get("currency", "BRL") == "USD":
+    if _is_intl_etf(row):
         return "etf_intl"
     return row["asset_type"]
 
