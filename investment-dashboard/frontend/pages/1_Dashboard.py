@@ -1344,19 +1344,24 @@ def _make_pie(labels, values, colors=None) -> go.Figure:
 # ── Distribuição por tipo de investimento (pizza + barra) ────────────────────
 
 st.markdown("### 🟠 Distribuição do Portfólio")
-st.caption("Por tipo de investimento, com ETF Brasil e ETF Internacional separados.")
+st.caption("Por tipo de investimento, com ETF Brasil e ETF Internacional separados. Valores de mercado atuais.")
 
 _col_pie, _col_bar = st.columns([1, 1])
 
 _df_tipo = df.copy()
 _df_tipo["tipo"] = _df_tipo.apply(_tipo_label_dash, axis=1)
 
+# Usa valor de mercado quando disponível; fallback para custo investido
+_df_tipo["display_value"] = _df_tipo.apply(
+    lambda r: r["market_value"] if r["market_value"] > 0 else r["gross_cost"], axis=1
+)
+
 _tipo_dist = (
-    _df_tipo.groupby("tipo")["gross_cost"]
+    _df_tipo.groupby("tipo")["display_value"]
     .sum()
     .reset_index()
-    .query("gross_cost > 0")
-    .sort_values("gross_cost", ascending=False)
+    .query("display_value > 0")
+    .sort_values("display_value", ascending=False)
 )
 
 _tipo_colors = [_TIPO_COLORS.get(t, "#8b9ab0") for t in _tipo_dist["tipo"]]
@@ -1365,19 +1370,19 @@ with _col_pie:
     st.markdown("**Por tipo de investimento**")
     fig_tipo = _make_pie(
         _tipo_dist["tipo"].tolist(),
-        _tipo_dist["gross_cost"].tolist(),
+        _tipo_dist["display_value"].tolist(),
         _tipo_colors,
     )
     st.plotly_chart(fig_tipo, use_container_width=True)
 
 with _col_bar:
-    st.markdown("**Valores por tipo de investimento**")
+    st.markdown("**Valores de mercado por tipo**")
     fig_tipo_bar = go.Figure()
     fig_tipo_bar.add_trace(go.Bar(
         x=_tipo_dist["tipo"],
-        y=_tipo_dist["gross_cost"],
+        y=_tipo_dist["display_value"],
         marker_color=_tipo_colors,
-        text=[_brs(v, 0) for v in _tipo_dist["gross_cost"]],
+        text=[_brs(v, 0) for v in _tipo_dist["display_value"]],
         textposition="auto",
         hovertemplate="%{x}<br>R$ %{y:,.0f}<extra></extra>",
     ))
