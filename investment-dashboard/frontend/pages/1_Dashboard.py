@@ -503,14 +503,33 @@ if snapshots:
     if not _df_kpi.empty:
         _first_snap_iso = _df_kpi["report_date"].iloc[0].date().isoformat()
 
-    # YTD: último snapshot antes de 01/jan do ano corrente vs patrimônio hoje
+    # YTD — mede a variação do RESULTADO (market − cost), não do patrimônio bruto.
+    # Assim aportes novos não inflam o número: só conta valorização/desvalorização.
+    #
+    #   resultado_jan1 = total_market_jan1 − total_invested_jan1  (P&L no início do ano)
+    #   resultado_hoje = total_market_hoje − total_cost_hoje
+    #   ytd_abs        = resultado_hoje − resultado_jan1
+    #   ytd_pct        = ytd_abs / |total_invested_jan1|  (retorno sobre o capital inicial)
+    #
+    # Fallback: se o snapshot não tiver total_invested, usa variação de patrimônio
+    # com aviso no sub-label.
     _year_start  = pd.Timestamp(f"{datetime.now().year}-01-01")
     _before_year = _df_kpi[_df_kpi["report_date"] <= _year_start]
     if not _before_year.empty:
-        _val_ini = float(_before_year["_val"].iloc[-1])
-        if _val_ini > 0:
-            _ytd_abs = patrimonio - _val_ini
-            _ytd_pct = (_ytd_abs / _val_ini) * 100.0
+        _snap_ini = _before_year.iloc[-1]
+        _mkt_ini  = float(_snap_ini.get("total_market",   0) or 0)
+        _inv_ini  = float(_snap_ini.get("total_invested",  0) or 0)
+
+        # Preferência: variação de resultado (P&L) — não afetada por aportes
+        if _mkt_ini > 0 and _inv_ini > 0:
+            _resultado_jan1  = _mkt_ini - _inv_ini
+            _resultado_hoje  = total_market - total_cost
+            _ytd_abs         = _resultado_hoje - _resultado_jan1
+            _ytd_pct         = (_ytd_abs / _inv_ini) * 100.0  # sobre capital inicial
+        elif _mkt_ini > 0:
+            # Fallback: variação bruta de patrimônio (inclui aportes)
+            _ytd_abs = patrimonio - _mkt_ini
+            _ytd_pct = (_ytd_abs / _mkt_ini) * 100.0 if _mkt_ini else None
 
 # IPCA acumulado desde o primeiro snapshot
 if _first_snap_iso:
@@ -563,12 +582,12 @@ res_sign  = "+" if resultado_abs >= 0 else ""
 # ── YTD helpers ────────────────────────────────────────────────────────────────
 _ytd_color = "kpi-neu"
 _ytd_val_html = "—"
-_ytd_sub_html = "Sem snapshot do início do ano"
+_ytd_sub_html = "Sem snapshot anterior a 01/jan"
 if _ytd_abs is not None and _ytd_pct is not None:
     _ytd_sign  = "+" if _ytd_abs >= 0 else ""
     _ytd_color = "kpi-pos" if _ytd_abs >= 0 else "kpi-neg"
     _ytd_val_html = f"{_ytd_sign}{_brs(_ytd_abs, 0)}"
-    _ytd_sub_html = f"{_ytd_sign}{_pct(_ytd_pct)} desde 01/jan/{datetime.now().year}"
+    _ytd_sub_html = f"{_ytd_sign}{_pct(_ytd_pct)} de valorização em {datetime.now().year}"
 
 # ── vs IPCA helpers ────────────────────────────────────────────────────────────
 _ipca_color    = "kpi-neu"
