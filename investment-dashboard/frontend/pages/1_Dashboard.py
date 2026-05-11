@@ -513,11 +513,14 @@ if snapshots:
 
         if _mkt_12m > 0 and _inv_12m > 0:
             # Variação do P&L (não afetada por aportes) + dividendos 12m
+            # Base = patrimônio atual (estável mesmo com aportes ao longo do ano)
             _var_pl_12m        = (total_market - total_cost) - (_mkt_12m - _inv_12m)
-            _retorno_total_pct = (_var_pl_12m + renda_12m) / _inv_12m * 100
+            _base              = patrimonio if patrimonio > 0 else 1.0
+            _retorno_total_pct = (_var_pl_12m + renda_12m) / _base * 100
         elif _mkt_12m > 0:
-            # Fallback: variação bruta + dividendos
-            _retorno_total_pct = ((patrimonio - _mkt_12m + renda_12m) / _mkt_12m * 100)
+            # Fallback: variação bruta + dividendos sobre patrimônio atual
+            _base              = patrimonio if patrimonio > 0 else 1.0
+            _retorno_total_pct = ((patrimonio - _mkt_12m + renda_12m) / _base * 100)
 
 if _retorno_total_pct is not None and _ipca_acum != -999.0:
     _vs_ipca_pct = _retorno_total_pct - _ipca_acum
