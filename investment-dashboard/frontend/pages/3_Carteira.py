@@ -13,7 +13,10 @@ import streamlit as st
 
 from concurrent.futures import ThreadPoolExecutor
 
-from api_client import get_assets, get_incomes, get_portfolio, wait_for_backend
+from api_client import (
+    get_assets, get_incomes, get_portfolio, wait_for_backend,
+    get_position_overrides, set_position_override, delete_position_override,
+)
 
 st.set_page_config(page_title="Carteira", page_icon="💼", layout="wide")
 
@@ -764,3 +767,64 @@ fig.update_layout(
     xaxis=dict(tickprefix="R$ "),
 )
 st.plotly_chart(fig, use_container_width=True)
+
+# ── Configuração: data de início de posição (override manual) ─────────────────
+
+st.divider()
+with st.expander("⚙️ Configurar data de início de posição", expanded=False):
+    st.markdown(
+        "Use esta seção quando um ativo foi **totalmente vendido no passado e recomprado**, "
+        "mas as transações de venda não estão no histórico importado. "
+        "Definindo a data de início, o preço médio e os rendimentos serão calculados "
+        "somente a partir desta data."
+    )
+
+    try:
+        overrides: dict[str, str] = get_position_overrides()
+    except Exception:
+        overrides = {}
+
+    # Mostra overrides existentes
+    if overrides:
+        st.markdown("**Overrides ativos:**")
+        for tkr, dt in sorted(overrides.items()):
+            col_t, col_d, col_btn = st.columns([2, 3, 1])
+            col_t.markdown(f"`{tkr}`")
+            col_d.markdown(f"Início: **{dt}**")
+            if col_btn.button("Remover", key=f"del_override_{tkr}"):
+                try:
+                    delete_position_override(tkr)
+                    st.success(f"Override de {tkr} removido. Recarregue a página para ver o efeito.")
+                    st.cache_data.clear()
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Erro ao remover: {e}")
+    else:
+        st.info("Nenhum override ativo.")
+
+    st.markdown("**Adicionar / atualizar override:**")
+    tickers_carteira = sorted(df["ticker"].unique().tolist())
+    col_tk, col_dt, col_add = st.columns([2, 3, 1])
+    with col_tk:
+        ticker_input = st.selectbox(
+            "Ticker", tickers_carteira,
+            key="override_ticker_sel",
+            label_visibility="collapsed",
+        )
+    with col_dt:
+        from datetime import date as _date
+        date_input = st.date_input(
+            "Data de início",
+            value=_date.today(),
+            key="override_date_inp",
+            label_visibility="collapsed",
+        )
+    with col_add:
+        if st.button("Salvar", key="btn_save_override"):
+            try:
+                set_position_override(ticker_input, str(date_input))
+                st.success(f"Override salvo: {ticker_input} → {date_input}. Recarregue a página.")
+                st.cache_data.clear()
+                st.rerun()
+            except Exception as e:
+                st.error(f"Erro ao salvar: {e}")

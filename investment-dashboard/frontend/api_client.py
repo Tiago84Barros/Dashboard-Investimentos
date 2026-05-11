@@ -154,3 +154,32 @@ def create_account(payload: dict) -> dict:
 
 def create_asset(payload: dict) -> dict:
     return _post("/assets", payload)
+
+
+def get_position_overrides() -> dict[str, str]:
+    """Retorna {TICKER: 'YYYY-MM-DD'} com overrides manuais de data de início."""
+    try:
+        return _get("/position-overrides")
+    except Exception:
+        return {}
+
+
+def set_position_override(ticker: str, inception_date: str) -> dict:
+    """Define override de data de início para um ticker."""
+    resp = _session.put(
+        f"{API_BASE}/position-overrides/{ticker.upper()}",
+        params={"inception_date": inception_date},
+        timeout=_TIMEOUT,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def delete_position_override(ticker: str) -> dict:
+    """Remove override de data de início para um ticker."""
+    resp = _session.delete(
+        f"{API_BASE}/position-overrides/{ticker.upper()}",
+        timeout=_TIMEOUT,
+    )
+    resp.raise_for_status()
+    return resp.json()

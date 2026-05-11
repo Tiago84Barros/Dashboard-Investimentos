@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1.endpoints.accounts import router as accounts_router
 from app.api.v1.endpoints.exclusions import router as exclusions_router
+from app.api.v1.endpoints.position_overrides import router as position_overrides_router
 from app.api.v1.endpoints.imports import router as imports_router
 from app.api.v1.endpoints.assets import router as assets_router
 from app.api.v1.endpoints.health import router as health_router
@@ -20,3 +21,4 @@ api_router.include_router(incomes_router)
 api_router.include_router(imports_router)
 api_router.include_router(portfolio_router)
 api_router.include_router(exclusions_router)
+api_router.include_router(position_overrides_router)

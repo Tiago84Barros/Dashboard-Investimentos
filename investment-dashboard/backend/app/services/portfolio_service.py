@@ -22,6 +22,7 @@ from app.db.models.transaction import Transaction
 from app.db.models.xp_position import XPPosition
 from app.services.sector_data import get_sector
 from app.api.v1.endpoints.exclusions import _load as _load_exclusions
+from app.api.v1.endpoints.position_overrides import _load as _load_overrides
 
 _BUY_TYPES = {"buy"}
 _SELL_TYPES = {"sell"}
@@ -94,10 +95,25 @@ def _current_us_prices(tickers: list[str]) -> dict[str, Decimal]:
 
 def _costs_from_transactions(db: Session) -> dict[str, Decimal]:
     """Calcula custo total por ticker-base a partir das transações nacionais em BRL.
-    Reinicia o custo quando a posição é totalmente vendida (venda completa → zero).
+    Reinicia o custo quando a posição é totalmente vendida (venda completa → zero)
+    ou quando há um override manual de data de início de posição.
     """
+    from datetime import datetime, timezone
+
     transactions = db.query(Transaction).order_by(Transaction.date.asc(), Transaction.id.asc()).all()
     transactions = sorted(transactions, key=lambda t: (t.date, _TYPE_PRIORITY.get(t.type, 1), t.id))
+
+    # Overrides manuais: {TICKER_BASE: datetime}
+    raw_overrides = _load_overrides()
+    override_dates: dict[str, object] = {}
+    for ticker, ds in raw_overrides.items():
+        try:
+            d = datetime.fromisoformat(ds)
+            if d.tzinfo is None:
+                d = d.replace(tzinfo=timezone.utc)
+            override_dates[ticker] = d
+        except Exception:
+            pass
 
     raw: dict[int, dict] = defaultdict(lambda: {
         "ticker": "", "quantity": Decimal("0"), "gross_cost": Decimal("0"),
@@ -110,6 +126,21 @@ def _costs_from_transactions(db: Session) -> dict[str, Decimal]:
         bucket["ticker"] = tx.asset.ticker
         qty = Decimal(str(tx.quantity or 0))
         total = Decimal(str(tx.total or 0))
+
+        base = _TICKER_RENAMES.get(_base_ticker(tx.asset.ticker), _base_ticker(tx.asset.ticker))
+        cutoff = override_dates.get(base)
+
+        # Se existe override e esta transação é anterior ao corte, zera o bucket
+        # para que apenas as transações a partir do corte sejam consideradas
+        if cutoff is not None:
+            tx_date = tx.date
+            if hasattr(tx_date, "tzinfo") and tx_date.tzinfo is None:
+                tx_date = tx_date.replace(tzinfo=timezone.utc)
+            if tx_date < cutoff:
+                # Transação anterior ao override → reseta acumulador e pula
+                bucket["quantity"] = Decimal("0")
+                bucket["gross_cost"] = Decimal("0")
+                continue
 
         if tx.type in _BUY_TYPES:
             # Se posição estava zerada, reinicia (ciclo novo após venda total)
@@ -178,7 +209,29 @@ def position_inception_dates(db: Session) -> dict[int, object]:
         elif tx.type in _SPLIT_TYPES:
             s["quantity"] += qty
 
-    return {asset_id: s["inception_date"] for asset_id, s in state.items()}
+    auto_result = {asset_id: s["inception_date"] for asset_id, s in state.items()}
+
+    # Aplica overrides manuais: ticker → data (substitui o cálculo automático)
+    overrides = _load_overrides()  # {TICKER: "YYYY-MM-DD"}
+    if overrides:
+        from datetime import datetime, timezone
+        # Constrói mapa asset_id → ticker a partir das transações já lidas
+        id_to_ticker: dict[int, str] = {}
+        for tx in transactions:
+            id_to_ticker[tx.asset_id] = _base_ticker(tx.asset.ticker)
+
+        for asset_id, ticker in id_to_ticker.items():
+            ticker_base = _TICKER_RENAMES.get(ticker, ticker)
+            if ticker_base in overrides:
+                try:
+                    d = datetime.fromisoformat(overrides[ticker_base])
+                    if d.tzinfo is None:
+                        d = d.replace(tzinfo=timezone.utc)
+                    auto_result[asset_id] = d
+                except Exception:
+                    pass
+
+    return auto_result
 
 
 def _build_from_xp_snapshot(db: Session, report_date) -> list[dict]:
