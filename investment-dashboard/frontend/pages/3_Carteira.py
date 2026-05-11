@@ -413,7 +413,7 @@ st.markdown(f"""
   <div class="kpi-card">
     <div class="kpi-label">Renda recebida</div>
     <div class="kpi-value">{_brs(sub_renda)}</div>
-    <div class="kpi-sub">dividendos + JCP + rendimentos</div>
+    <div class="kpi-sub">histórico total · dividendos + JCP + rendimentos</div>
   </div>
   <div class="kpi-card">
     <div class="kpi-label">Retorno sobre custo</div>
