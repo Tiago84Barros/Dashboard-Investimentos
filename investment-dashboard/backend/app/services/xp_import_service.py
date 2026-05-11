@@ -284,11 +284,14 @@ def _parse_renda_fixa(ws, report_date: date, institution: str) -> list[XPPositio
         if invested is None or invested <= 0:
             invested = _decimal(row[14])  # fallback: MTM
 
+        # CFF (Certificado de Fundo Fechado) é fundo de investimento, não crédito direto
+        atype = "fundo_rf" if tipo.upper().startswith("CFF") else "renda_fixa"
+
         positions.append(XPPosition(
             report_date=report_date,
             ticker=ticker,
             asset_name=name,
-            asset_type="renda_fixa",
+            asset_type=atype,
             quantity=qty,
             market_price=None,
             market_value=invested,
