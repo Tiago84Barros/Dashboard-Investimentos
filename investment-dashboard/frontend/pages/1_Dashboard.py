@@ -363,7 +363,10 @@ def _segment_vals(df_s: pd.DataFrame, segment: str) -> list:
     return out
 
 
-st.title("📊 Dashboard")
+_col_title, _col_lastupdate = st.columns([4, 1])
+with _col_title:
+    st.title("📊 Dashboard")
+_lastupdate_ph = _col_lastupdate.empty()
 
 # ── Fase 1: aguarda backend ────────────────────────────────────────────────────
 # Garante que o Railway está acordado ANTES de disparar os requests de dados.
@@ -391,6 +394,30 @@ with st.spinner("Carregando dados..."):
 if not portfolio:
     st.warning("Nenhuma posição encontrada. Importe seus dados na página **Importações**.")
     st.stop()
+
+# ── Data da última atualização (canto superior direito) ────────────────────────
+_today_iso = datetime.now().date().isoformat()
+_xp_dates  = [s["report_date"] for s in (snapshots or []) if s.get("report_date") != _today_iso]
+_last_xp   = max(_xp_dates) if _xp_dates else None
+
+if _last_xp:
+    try:
+        _d = datetime.strptime(_last_xp[:10], "%Y-%m-%d")
+        _last_xp_fmt = _d.strftime("%d/%m/%Y")
+    except Exception:
+        _last_xp_fmt = _last_xp[:10]
+
+    _lastupdate_ph.markdown(
+        f"""
+        <div style="text-align:right; padding-top:18px;">
+            <div style="font-size:0.65rem; color:#8b9ab0; text-transform:uppercase;
+                        letter-spacing:.05em; margin-bottom:3px;">Última atualização</div>
+            <div style="font-size:0.90rem; font-weight:700; color:#63cab7;">{_last_xp_fmt}</div>
+            <div style="font-size:0.62rem; color:#8b9ab0;">Relatório XP</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 df = pd.DataFrame(portfolio)
 df = df[df["quantity"] > 0].copy()
