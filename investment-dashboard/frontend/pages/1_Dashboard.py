@@ -1423,3 +1423,256 @@ with _col_bar:
         showlegend=False,
     )
     st.plotly_chart(fig_tipo_bar, use_container_width=True)
+
+st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# SECTION 6 — Dependências Macro do Portfólio
+# ──────────────────────────────────────────────────────────────────────────────
+
+st.markdown("### 🧭 Dependências Macro do Portfólio")
+
+# ── Mapeamento de pilares ─────────────────────────────────────────────────────
+
+_COMMODITIES_TICKERS = {
+    "PETR3", "PETR4", "VALE3", "CSNA3", "GGBR4", "USIM5",
+    "SUZB3", "KLBN11", "JBSS3", "BRFS3", "PRIO3", "RRRP3",
+    "RECV3", "SLCE3",
+}
+_INTL_ETF_US_EQUITY    = {"SPY", "VOO", "IVV", "VTI", "QQQ"}
+_INTL_ETF_FIXED_INCOME = {"SGOV", "TFLO", "BND", "AGG"}
+_INTL_ETF_DEVELOPED    = {"IEFA", "VEA"}
+_FII_PAPEL_TICKERS = {
+    "KNCR11", "KNIP11", "MXRF11", "HGCR11", "VRTA11",
+    "BCRI11", "RBRY11", "CPTS11", "PVBI11", "KNSC11",
+    "VGIP11", "VGHF11", "BPFF11", "RECR11",
+}
+
+
+def _is_intl_etf_row(row) -> bool:
+    if str(row.get("asset_type", "")).lower().strip() != "etf":
+        return False
+    return (
+        str(row.get("currency",          "BRL")).upper().strip() == "USD"
+        or str(row.get("original_currency", "")).upper().strip() == "USD"
+        or str(row.get("country",           "")).upper().strip() == "US"
+        or str(row.get("source",            "")).lower().strip() == "nomad"
+        or str(row.get("ticker",            "")).upper().strip() in _INTL_TICKERS
+    )
+
+
+def _asset_risk_pillars(row) -> list[str]:
+    asset_type = str(row.get("asset_type", "")).lower().strip()
+    ticker     = str(row.get("ticker",     "")).upper().strip()
+    name       = str(row.get("asset_name", "") or row.get("name", "") or "").upper()
+    pillars: list[str] = []
+
+    if asset_type == "stock":
+        pillars.append("Brasil / Risco fiscal doméstico")
+        pillars.append("Bolsa Brasil / crescimento doméstico")
+        if ticker in _COMMODITIES_TICKERS:
+            pillars.append("Commodities / câmbio / China")
+
+    elif asset_type == "fii":
+        pillars.append("Brasil / Risco fiscal doméstico")
+        pillars.append("Selic / CDI / Juros Brasil")
+        pillars.append("Renda imobiliária / FIIs")
+        if ticker in _FII_PAPEL_TICKERS:
+            pillars.append("Inflação / IPCA")
+            pillars.append("Crédito privado Brasil")
+
+    elif asset_type == "tesouro":
+        pillars.append("Brasil / Risco fiscal doméstico")
+        pillars.append("Selic / CDI / Juros Brasil")
+        if "IPCA" in name or "IPCA" in ticker:
+            pillars.append("Inflação / IPCA")
+
+    elif asset_type in ("renda_fixa", "fundo_rf"):
+        pillars.append("Brasil / Risco fiscal doméstico")
+        pillars.append("Selic / CDI / Juros Brasil")
+        pillars.append("Crédito privado Brasil")
+        if "IPCA" in name:
+            pillars.append("Inflação / IPCA")
+
+    elif asset_type == "etf":
+        if _is_intl_etf_row(row):
+            pillars.append("Dólar / exposição internacional")
+            pillars.append("Fed / juros americanos")
+            if ticker in _INTL_ETF_US_EQUITY:
+                pillars.append("Bolsa EUA / tecnologia / large caps")
+            elif ticker in _INTL_ETF_FIXED_INCOME:
+                pillars.append("Renda fixa em dólar / Treasuries")
+            elif ticker in _INTL_ETF_DEVELOPED:
+                pillars.append("Desenvolvidos ex-EUA")
+        else:
+            pillars.append("Brasil / Risco fiscal doméstico")
+            pillars.append("Bolsa Brasil / crescimento doméstico")
+
+    if not pillars:
+        pillars.append("Brasil / Risco fiscal doméstico")
+
+    return list(dict.fromkeys(pillars))
+
+
+def _build_macro_dependency_df(df_port: pd.DataFrame) -> pd.DataFrame:
+    pillar_value: dict[str, float] = defaultdict(float)
+    pillar_count: dict[str, int]   = defaultdict(int)
+
+    total_base = 0.0
+    for _, row in df_port.iterrows():
+        mv   = float(row.get("market_value", 0) or 0)
+        gc   = float(row.get("gross_cost",   0) or 0)
+        base = mv if mv > 0 else gc
+        total_base += base
+
+    if total_base == 0:
+        return pd.DataFrame()
+
+    for _, row in df_port.iterrows():
+        mv   = float(row.get("market_value", 0) or 0)
+        gc   = float(row.get("gross_cost",   0) or 0)
+        base = mv if mv > 0 else gc
+        if base <= 0:
+            continue
+        for pillar in _asset_risk_pillars(row):
+            pillar_value[pillar] += base
+            pillar_count[pillar] += 1
+
+    records = [
+        {"pillar": p, "value": v, "pct": v / total_base * 100, "assets_count": pillar_count[p]}
+        for p, v in pillar_value.items()
+    ]
+    return pd.DataFrame(records).sort_values("pct", ascending=False).reset_index(drop=True)
+
+
+# ── Renderiza ─────────────────────────────────────────────────────────────────
+
+_df_macro_dep = _build_macro_dependency_df(df)
+
+if _df_macro_dep.empty:
+    st.info("Sem dados suficientes para mapear dependências macroeconômicas.")
+else:
+    _top_n   = _df_macro_dep.head(12)
+    _top_pil = _top_n.iloc[0]["pillar"]
+    _top_pct = float(_top_n.iloc[0]["pct"])
+
+    if _top_pct > 60:
+        _alert_color = "#ff6b6b"
+        _alert_md = (
+            f"⚠️ **Atenção:** o portfólio apresenta alta dependência de **{_top_pil}** "
+            f"({_br(_top_pct, 1)}%). Isso não significa necessariamente erro, mas indica que "
+            "grande parte dos ativos pode reagir de forma parecida diante de choques nesse fator."
+        )
+    elif _top_pct > 40:
+        _alert_color = "#ffc850"
+        _alert_md = (
+            f"🟡 **Observação:** há uma dependência relevante de **{_top_pil}** "
+            f"({_br(_top_pct, 1)}%). Vale acompanhar se essa exposição está alinhada "
+            "com a estratégia e o horizonte do investidor."
+        )
+    else:
+        _alert_color = "#63cab7"
+        _alert_md = (
+            "🟢 A carteira apresenta uma distribuição mais equilibrada entre os principais "
+            "pilares mapeados, embora a correlação real ainda dependa do comportamento de "
+            "mercado em cada ciclo."
+        )
+
+    st.markdown(
+        f'<div style="border-left:4px solid {_alert_color};background:rgba(255,255,255,0.03);'
+        f'border-radius:0 10px 10px 0;padding:12px 16px;margin-bottom:18px;'
+        f'font-size:0.86rem;color:#c8d4e0;line-height:1.5;">'
+        + _alert_md.replace("**", "<b>", 1).replace("**", "</b>", 1)
+                   .replace("**", "<b>", 1).replace("**", "</b>", 1)
+        + '</div>',
+        unsafe_allow_html=True,
+    )
+
+    _plot_df    = _top_n.sort_values("pct", ascending=True)
+    _PILAR_COLORS = {
+        "Brasil":       "#4C9BE8",
+        "Selic":        "#A855F7",
+        "Inflação":     "#ffc850",
+        "Crédito":      "#E8714C",
+        "Imobiliária":  "#E84C9B",
+        "FIIs":         "#E84C9B",
+        "Bolsa Brasil": "#2ECC71",
+        "Commodities":  "#F5A623",
+        "Dólar":        "#63cab7",
+        "Fed":          "#6395ca",
+        "Bolsa EUA":    "#4CE8D8",
+        "Renda fixa":   "#4C78E8",
+        "Desenvolvidos":"#C84CE8",
+    }
+
+    def _pillar_color(p: str) -> str:
+        for kw, col in _PILAR_COLORS.items():
+            if kw in p:
+                return col
+        return "#8b9ab0"
+
+    _bar_colors = [_pillar_color(p) for p in _plot_df["pillar"]]
+
+    _hover_texts = [
+        f"<b>{row['pillar']}</b><br>"
+        f"Exposição: {_br(row['pct'], 1)}%<br>"
+        f"Valor aprox.: R$ {_br(row['value'], 0)}<br>"
+        f"Ativos relacionados: {int(row['assets_count'])}"
+        for _, row in _plot_df.iterrows()
+    ]
+
+    fig_macro_dep = go.Figure()
+    fig_macro_dep.add_trace(go.Bar(
+        x=_plot_df["pct"],
+        y=_plot_df["pillar"],
+        orientation="h",
+        marker=dict(color=_bar_colors, line=dict(color="rgba(0,0,0,0.2)", width=1)),
+        text=[f"  {_br(v, 1)}%" for v in _plot_df["pct"]],
+        textposition="outside",
+        textfont=dict(size=11, color="#c8d4e0"),
+        hovertext=_hover_texts,
+        hoverinfo="text",
+    ))
+    _x_max = min(float(_plot_df["pct"].max()) * 1.3, 120)
+    fig_macro_dep.update_layout(
+        height=480,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(t=10, b=40, l=10, r=90),
+        xaxis=dict(
+            title="% aproximado do patrimônio exposto ao pilar",
+            color="#8b9ab0",
+            gridcolor="rgba(255,255,255,0.06)",
+            ticksuffix="%",
+            range=[0, _x_max],
+        ),
+        yaxis=dict(color="#c8d4e0", tickfont=dict(size=11)),
+        showlegend=False,
+    )
+    st.plotly_chart(fig_macro_dep, use_container_width=True)
+
+    st.markdown(
+        '<div style="font-size:0.72rem;color:#8b9ab0;margin-top:-8px;margin-bottom:18px;">'
+        '📌 <em>Os percentuais são estimativas de exposição por fator de risco. '
+        'Como um mesmo ativo pode estar ligado a mais de um pilar, a soma das barras pode ultrapassar 100%.</em>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
+    with st.expander("ℹ️ Como interpretar este gráfico?"):
+        st.markdown(
+            "Esta leitura não mostra apenas a divisão por classe de ativo. Ela revela os **fatores "
+            "macroeconômicos e político-econômicos** que sustentam a carteira. Um portfólio pode "
+            "parecer diversificado por ter ações, FIIs, Tesouro, CDBs e ETFs, mas ainda assim estar "
+            "concentrado nos mesmos pilares — como Brasil, Selic, inflação, crédito ou dólar. "
+            "Quanto maior a dependência de um mesmo pilar, maior a chance de vários ativos reagirem "
+            "na mesma direção em momentos de estresse."
+        )
+
+    st.markdown("**Top pilares de dependência**")
+    _top5 = _df_macro_dep.head(5)[["pillar", "value", "pct", "assets_count"]].copy()
+    _top5.columns = ["Pilar", "Valor aprox. (R$)", "Exposição (%)", "Nº de ativos"]
+    _top5["Valor aprox. (R$)"] = _top5["Valor aprox. (R$)"].apply(lambda v: f"R$ {_br(v, 0)}")
+    _top5["Exposição (%)"]     = _top5["Exposição (%)"].apply(lambda v: f"{_br(v, 1)}%")
+    _top5["Nº de ativos"]      = _top5["Nº de ativos"].astype(int)
+    st.dataframe(_top5, use_container_width=True, hide_index=True)
