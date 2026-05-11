@@ -476,73 +476,51 @@ dy_projetado = (renda_12m / _base_dy * 100) if _base_dy > 0 else 0.0
 # DY histórico (mantido para observações e radar)
 dy_carteira  = (renda_total / total_cost * 100) if total_cost > 0 else 0.0
 
-# ── Ganho no Ano (YTD) e Retorno vs IPCA ──────────────────────────────────────
-_ytd_abs        = None   # R$ absoluto desde 01/jan
-_ytd_pct        = None   # % desde 01/jan
-_first_snap_iso = None   # data do primeiro snapshot disponível
-_vs_ipca_pct       = None   # retorno real acima/abaixo do IPCA (pp)
-_retorno_total_pct = resultado_pct  # fallback: sem dividendos
-_ipca_acum      = -999.0 # IPCA acumulado desde início
+# ── Retorno 12 meses vs IPCA 12 meses ─────────────────────────────────────────
+#
+# Retorno 12m (total) = variação do P&L nos últimos 12m + dividendos 12m
+#   variação_pl = (market_hoje − cost_hoje) − (market_12m_ago − invested_12m_ago)
+#   retorno_12m = (variação_pl + renda_12m) / invested_12m_ago × 100
+#
+# IPCA 12m = acumulado dos últimos 12 meses via API BCB (série 433)
+# Resultado = retorno_12m − ipca_12m  (pontos percentuais acima/abaixo)
 
+_vs_ipca_pct       = None
+_retorno_total_pct = None   # retorno total 12m (valorização + dividendos)
+_ipca_acum         = -999.0 # IPCA acumulado 12m
+
+_cutoff_12m = pd.Timestamp.now(tz="UTC") - pd.DateOffset(months=12)
+_start_12m_iso = _cutoff_12m.date().isoformat()
+
+# IPCA dos últimos 12 meses
+_ipca_acum = _load_ipca_acum(_start_12m_iso)
+
+# Snapshot mais próximo de 12 meses atrás
 if snapshots:
     _df_kpi = pd.DataFrame(snapshots)
-    _df_kpi["report_date"] = pd.to_datetime(_df_kpi["report_date"], errors="coerce")
+    _df_kpi["report_date"] = pd.to_datetime(_df_kpi["report_date"], errors="coerce", utc=True)
     _df_kpi = _df_kpi.dropna(subset=["report_date"]).sort_values("report_date")
 
     for _c in ["total_market", "total_invested"]:
         if _c in _df_kpi.columns:
             _df_kpi[_c] = pd.to_numeric(_df_kpi[_c], errors="coerce").fillna(0.0)
 
-    # Valor representativo de cada snapshot
-    _df_kpi["_val"] = _df_kpi.apply(
-        lambda r: float(r.get("total_market", 0))
-        if float(r.get("total_market", 0)) > 0.1 * max(float(r.get("total_invested", 1)), 1)
-        else float(r.get("total_invested", 0)),
-        axis=1,
-    )
+    _before_12m = _df_kpi[_df_kpi["report_date"] <= _cutoff_12m]
+    if not _before_12m.empty:
+        _snap_12m    = _before_12m.iloc[-1]
+        _mkt_12m     = float(_snap_12m.get("total_market",  0) or 0)
+        _inv_12m     = float(_snap_12m.get("total_invested", 0) or 0)
 
-    if not _df_kpi.empty:
-        _first_snap_iso = _df_kpi["report_date"].iloc[0].date().isoformat()
+        if _mkt_12m > 0 and _inv_12m > 0:
+            # Variação do P&L (não afetada por aportes) + dividendos 12m
+            _var_pl_12m        = (total_market - total_cost) - (_mkt_12m - _inv_12m)
+            _retorno_total_pct = (_var_pl_12m + renda_12m) / _inv_12m * 100
+        elif _mkt_12m > 0:
+            # Fallback: variação bruta + dividendos
+            _retorno_total_pct = ((patrimonio - _mkt_12m + renda_12m) / _mkt_12m * 100)
 
-    # YTD — mede a variação do RESULTADO (market − cost), não do patrimônio bruto.
-    # Assim aportes novos não inflam o número: só conta valorização/desvalorização.
-    #
-    #   resultado_jan1 = total_market_jan1 − total_invested_jan1  (P&L no início do ano)
-    #   resultado_hoje = total_market_hoje − total_cost_hoje
-    #   ytd_abs        = resultado_hoje − resultado_jan1
-    #   ytd_pct        = ytd_abs / |total_invested_jan1|  (retorno sobre o capital inicial)
-    #
-    # Fallback: se o snapshot não tiver total_invested, usa variação de patrimônio
-    # com aviso no sub-label.
-    _year_start  = pd.Timestamp(f"{datetime.now().year}-01-01")
-    _before_year = _df_kpi[_df_kpi["report_date"] <= _year_start]
-    if not _before_year.empty:
-        _snap_ini = _before_year.iloc[-1]
-        _mkt_ini  = float(_snap_ini.get("total_market",   0) or 0)
-        _inv_ini  = float(_snap_ini.get("total_invested",  0) or 0)
-
-        # Preferência: variação de resultado (P&L) — não afetada por aportes
-        if _mkt_ini > 0 and _inv_ini > 0:
-            _resultado_jan1  = _mkt_ini - _inv_ini
-            _resultado_hoje  = total_market - total_cost
-            _ytd_abs         = _resultado_hoje - _resultado_jan1
-            _ytd_pct         = (_ytd_abs / _inv_ini) * 100.0  # sobre capital inicial
-        elif _mkt_ini > 0:
-            # Fallback: variação bruta de patrimônio (inclui aportes)
-            _ytd_abs = patrimonio - _mkt_ini
-            _ytd_pct = (_ytd_abs / _mkt_ini) * 100.0 if _mkt_ini else None
-
-# IPCA acumulado desde o primeiro snapshot
-if _first_snap_iso:
-    _ipca_acum = _load_ipca_acum(_first_snap_iso)
-    if _ipca_acum != -999.0:
-        # retorno real = retorno carteira − IPCA (em pontos percentuais)
-        # Retorno total = valorização + dividendos recebidos (histórico completo)
-        _retorno_total_pct = (
-            ((total_market - total_cost + renda_total) / total_cost * 100)
-            if total_cost > 0 else resultado_pct
-        )
-        _vs_ipca_pct = _retorno_total_pct - _ipca_acum
+if _retorno_total_pct is not None and _ipca_acum != -999.0:
+    _vs_ipca_pct = _retorno_total_pct - _ipca_acum
 
 # ── Distribuição por tipo ──────────────────────────────────────────────────────
 
@@ -593,7 +571,8 @@ if _vs_ipca_pct is not None:
     _ipca_sign     = "+" if _vs_ipca_pct >= 0 else ""
     _ipca_color    = "kpi-pos" if _vs_ipca_pct >= 0 else "kpi-neg"
     _ipca_val_html = f"{_ipca_sign}{_pct(_vs_ipca_pct)}"
-    _ipca_sub_html = f"IPCA acumulado: {_pct(_ipca_acum)} | Retorno total: {_pct(_retorno_total_pct)}"
+    _rt = _retorno_total_pct if _retorno_total_pct is not None else 0.0
+    _ipca_sub_html = f"IPCA 12m: {_pct(_ipca_acum)} | Retorno 12m: {_pct(_rt)}"
 
 st.markdown(
     f"""
@@ -619,7 +598,7 @@ st.markdown(
     <div class="kpi-sub {res_color}">{res_sign}{_pct(resultado_pct)}</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">Retorno vs Inflação (IPCA)</div>
+    <div class="kpi-label">Retorno vs IPCA (12m)</div>
     <div class="kpi-value {_ipca_color}">{_ipca_val_html}</div>
     <div class="kpi-sub">{_ipca_sub_html}</div>
   </div>
