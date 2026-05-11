@@ -1408,7 +1408,7 @@ df.loc[mask_mv, "valorizacao_pct"] = (
 
 _tipo_labels = {
     "stock": "Ações", "fii": "FII", "etf": "ETF",
-    "tesouro": "Tesouro Direto", "renda_fixa": "Renda Fixa (CDB)", "fundo_rf": "Fundo RF",
+    "tesouro": "Tesouro Direto", "renda_fixa": "Renda Fixa", "fundo_rf": "Fundo RF",
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1497,7 +1497,7 @@ with tab1:
     <div class="an-sub">{len(df_fundo_rf)} fundos · {_brs(df_fundo_rf["gross_cost"].sum(), 0)}</div>
   </div>
   <div class="an-card">
-    <div class="an-label">% Renda Fixa (CDB)</div>
+    <div class="an-label">% Renda Fixa</div>
     <div class="an-value" style="color:#A855F7;">{_br(pct_rf, 1)}%</div>
     <div class="an-sub">{len(df_rf)} títulos · {_brs(df_rf["gross_cost"].sum(), 0)}</div>
   </div>
@@ -1508,7 +1508,7 @@ with tab1:
     _col_pie, _col_top = st.columns(2)
     with _col_pie:
         st.markdown("**Distribuição por Classe de Ativo**")
-        _col_colors = {"Ações":"#4C9BE8","FII":"#E84C9B","ETF":"#F5A623","Tesouro Direto":"#2ECC71","Fundo RF":"#7C3AED","Renda Fixa (CDB)":"#A855F7","Renda Fixa":"#A855F7"}
+        _col_colors = {"Ações":"#4C9BE8","FII":"#E84C9B","ETF":"#F5A623","Tesouro Direto":"#2ECC71","Fundo RF":"#7C3AED","Renda Fixa":"#A855F7"}
         df_pie = df.groupby("asset_type")["gross_cost"].sum().reset_index()
         df_pie["label"] = df_pie["asset_type"].map(lambda x: _tipo_labels.get(x, x))
         fig_pie = go.Figure(go.Pie(

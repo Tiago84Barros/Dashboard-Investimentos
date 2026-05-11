@@ -339,7 +339,7 @@ TIPO_LABEL_MAP = {
     "fii":        "FII",
     "etf":        "ETF",
     "tesouro":    "Tesouro Direto",
-    "renda_fixa": "Renda Fixa (CDB)",
+    "renda_fixa": "Renda Fixa",
     "fundo_rf":   "Fundo RF",
 }
 
@@ -431,14 +431,14 @@ TYPE_CONFIG = {
     "etf_intl":   ("🌍 ETF Internacional",     "badge-intl",    "#4C9BE8"),
     "tesouro":    ("🏛️ Tesouro Direto",        "badge-tesouro", "#ffc850"),
     "fundo_rf":   ("📂 Fundo RF",              "badge-fundo-rf","#7C3AED"),
-    "renda_fixa": ("💳 Renda Fixa (CDB)",      "badge-rf",      "#63ca96"),
+    "renda_fixa": ("💳 Renda Fixa",             "badge-rf",      "#63ca96"),
 }
 TYPE_ORDER = ["stock", "fii", "etf", "etf_intl", "tesouro", "fundo_rf", "renda_fixa"]
 
 BADGE_LABELS = {
     "stock":    "Ação",   "fii":    "FII",    "etf":     "ETF",
     "etf_intl": "USD",    "tesouro":"Tesouro","fundo_rf": "Fundo RF",
-    "renda_fixa":"CDB",
+    "renda_fixa":"RF",
 }
 
 # ── Mapa de tipo de FII ────────────────────────────────────────────────────────
@@ -737,8 +737,7 @@ TIPO_COLORS_CHART = {
     "ETF Internacional":  "#4C9BE8",
     "Tesouro Direto":     "#ffc850",
     "Fundo RF":           "#7C3AED",
-    "Renda Fixa (CDB)":   "#63ca96",
-    "Renda Fixa":         "#63ca96",   # alias de compatibilidade
+    "Renda Fixa":         "#63ca96",
     "Outros":             "#8b9ab0",
 }
 

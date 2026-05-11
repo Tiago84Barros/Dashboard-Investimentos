@@ -1259,20 +1259,19 @@ _TIPO_LABELS = {
     "fii":        "FII",
     "etf":        "ETF Brasil",
     "tesouro":    "Tesouro Direto",
-    "renda_fixa": "Renda Fixa (CDB)",
+    "renda_fixa": "Renda Fixa",
     "fundo_rf":   "Fundo RF",
 }
 _TIPO_COLORS = {
-    "Ações":              "#4C9BE8",
-    "FII":                "#E84C9B",
-    "ETF Brasil":         "#F5A623",
-    "ETF (Brasil)":       "#F5A623",   # alias de compatibilidade
-    "ETF Internacional":  "#63cab7",
-    "Tesouro Direto":     "#2ECC71",
-    "Renda Fixa (CDB)":   "#A855F7",
-    "Renda Fixa":         "#A855F7",   # alias de compatibilidade
-    "Fundo RF":           "#7C3AED",
-    "Outros":             "#8b9ab0",
+    "Ações":             "#4C9BE8",
+    "FII":               "#E84C9B",
+    "ETF Brasil":        "#F5A623",
+    "ETF (Brasil)":      "#F5A623",   # alias de compatibilidade
+    "ETF Internacional": "#63cab7",
+    "Tesouro Direto":    "#2ECC71",
+    "Renda Fixa":        "#A855F7",
+    "Fundo RF":          "#7C3AED",
+    "Outros":            "#8b9ab0",
 }
 
 _INTL_TICKERS = {
