@@ -102,6 +102,11 @@ if uploaded_xp:
                     cols[0].metric("Data de referência",    r.get("report_date", "-"))
                     cols[1].metric("Posições importadas",   r.get("positions_imported", 0))
                     cols[2].metric("Posições substituídas", r.get("positions_replaced", 0))
+                    if r.get("incomes_imported") is not None:
+                        cols2 = st.columns(3)
+                        cols2[0].metric("Proventos importados",  r.get("incomes_imported", 0))
+                        cols2[1].metric("Duplicatas ignoradas",  r.get("incomes_duplicates", 0))
+                        cols2[2].metric("Proventos ignorados",   r.get("incomes_skipped", 0))
                     if r.get("institution"):
                         st.caption(f"Instituição: {r['institution']}")
                     if r.get("errors"):
@@ -423,6 +428,7 @@ with st.expander("ℹ️ O que cada fonte importa"):
 - Fundos RF (CFF e similares)
 - Renda Fixa (CDB, LCI, LCA, CRI…)
 - Tesouro Direto
+- **Proventos Recebidos** (dividendos, JCP, rendimentos — deduplica contra B3)
 """)
     with c2:
         st.markdown("""

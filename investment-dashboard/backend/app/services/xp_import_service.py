@@ -12,6 +12,7 @@ Abas processadas:
   Posição - Fundos         → asset_type = "fii" (FIIs) ou "fundo_rf" (Fundos RF)
   Posição - Renda Fixa     → asset_type = "renda_fixa" (CDB/LCI…) ou "fundo_rf" (CFF)
   Posição - Tesouro Direto → asset_type = "tesouro"
+  Proventos Recebidos      → Income (dividendos, JCP, rendimentos) — deduplica contra B3
 """
 from __future__ import annotations
 
@@ -24,6 +25,10 @@ from typing import Any
 import openpyxl
 from sqlalchemy.orm import Session
 
+from app.db.models.account import Account
+from app.db.models.asset import Asset
+from app.db.models.income import Income
+from app.db.models.institution import Institution
 from app.db.models.xp_position import XPPosition
 
 # ── Meses em português ────────────────────────────────────────────────────────
@@ -336,6 +341,143 @@ def _parse_tesouro(ws, report_date: date, institution: str) -> list[XPPosition]:
     return positions
 
 
+# ── Proventos Recebidos ───────────────────────────────────────────────────────
+
+_XP_INCOME_TYPE_MAP: dict[str, str] = {
+    "juros sobre capital próprio": "jcp",
+    "jcp": "jcp",
+    "rendimento": "rendimento",
+    "dividendo": "dividend",
+    "dividendo - ação": "dividend",
+    "reembolso": "rendimento",
+    "pagamento de prêmio/rendimentos": "rendimento",
+    "pagamento de rendimentos": "rendimento",
+    "amortização": "rendimento",
+}
+
+# Prefixos genéricos de produto (não são tickers de ativos)
+_GENERIC_TICKER_PREFIXES = {"CDB", "LCI", "LCA", "CFF", "CRI", "CRA", "LF", "LC", "DEB", "CCB"}
+
+
+def _get_or_create_xp_account(db: Session, institution_name: str) -> Account:
+    account = db.query(Account).filter_by(name="XP - Proventos").first()
+    if not account:
+        inst = db.query(Institution).filter_by(code="XP").first()
+        if not inst:
+            inst = Institution(
+                name=institution_name or "XP Investimentos",
+                code="XP",
+                country="BR",
+                base_currency="BRL",
+            )
+            db.add(inst)
+            db.flush()
+        account = Account(
+            institution_id=inst.id,
+            name="XP - Proventos",
+            type="brokerage",
+            currency="BRL",
+        )
+        db.add(account)
+        db.flush()
+    return account
+
+
+def _parse_proventos(ws, db: Session, account_id: int) -> dict:
+    """
+    Aba: Proventos Recebidos
+    Colunas: Produto | Pagamento | Tipo de Evento | Instituição | Quantidade | Preço unitário | Valor líquido
+
+    Deduplicação: se já existir um Income com mesmo (asset_id, date, type) no banco —
+    independentemente da fonte — o registro é ignorado.
+    Isso evita duplicatas quando o mesmo provento veio do arquivo B3 Movimentação.
+    """
+    from datetime import datetime, timezone
+
+    stats = {"incomes": 0, "skipped": 0, "duplicates": 0, "errors": []}
+
+    for i, row in enumerate(ws.iter_rows(min_row=2, values_only=True)):
+        if not row or row[0] is None:
+            continue
+        produto_raw = str(row[0]).strip()
+        if not produto_raw or produto_raw.lower() in ("produto", "total", "-"):
+            continue
+
+        try:
+            pagamento_raw = row[1]
+            tipo_evento   = str(row[2]).strip() if row[2] else ""
+            valor_raw     = row[6]  # Valor líquido (col G)
+
+            if not pagamento_raw or not tipo_evento or valor_raw is None:
+                stats["skipped"] += 1
+                continue
+
+            # Ticker: primeira parte antes de " - "
+            ticker = (produto_raw.split(" - ")[0].strip().upper()
+                      if " - " in produto_raw else produto_raw[:10].strip().upper())
+
+            # Ignora produtos genéricos (CDB, CFF, etc.) — não têm ticker no banco
+            if ticker in _GENERIC_TICKER_PREFIXES:
+                stats["skipped"] += 1
+                continue
+
+            # Tipo de renda
+            income_type = _XP_INCOME_TYPE_MAP.get(tipo_evento.strip().lower())
+            if income_type is None:
+                stats["skipped"] += 1
+                continue
+
+            # Valor líquido
+            amount = _decimal(valor_raw)
+            if amount is None or amount <= 0:
+                stats["skipped"] += 1
+                continue
+
+            # Data de pagamento
+            if isinstance(pagamento_raw, (date, datetime)):
+                dt = pagamento_raw
+                if isinstance(dt, date) and not isinstance(dt, datetime):
+                    dt = datetime(dt.year, dt.month, dt.day)
+                pay_date = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+            else:
+                pay_date = datetime.strptime(
+                    str(pagamento_raw).strip(), "%d/%m/%Y"
+                ).replace(tzinfo=timezone.utc)
+
+            # Busca asset pelo ticker
+            asset = db.query(Asset).filter_by(ticker=ticker).first()
+            if not asset:
+                stats["skipped"] += 1
+                continue
+
+            # Deduplicação: qualquer registro com mesmo asset+data+tipo já existe?
+            existing = db.query(Income).filter_by(
+                asset_id=asset.id,
+                date=pay_date,
+                type=income_type,
+            ).first()
+            if existing:
+                stats["duplicates"] += 1
+                continue
+
+            income = Income(
+                account_id=account_id,
+                asset_id=asset.id,
+                amount=amount,
+                currency="BRL",
+                date=pay_date,
+                type=income_type,
+            )
+            db.add(income)
+            db.flush()
+            stats["incomes"] += 1
+
+        except Exception as e:
+            stats["errors"].append(f"Linha {i + 2}: {e}")
+
+    return stats
+
+
 # ── Função principal ──────────────────────────────────────────────────────────
 
 def parse_xp_consolidado(content: bytes, filename: str, db: Session) -> dict:
@@ -389,12 +531,24 @@ def parse_xp_consolidado(content: bytes, filename: str, db: Session) -> dict:
 
     for pos in all_positions:
         db.add(pos)
+
+    # ── Proventos Recebidos ────────────────────────────────────────────────────
+    income_stats = {"incomes": 0, "skipped": 0, "duplicates": 0, "errors": []}
+    ws_prov = sheet_map.get("proventos recebidos")
+    if ws_prov:
+        xp_account = _get_or_create_xp_account(db, institution)
+        income_stats = _parse_proventos(ws_prov, db, xp_account.id)
+
     db.commit()
 
+    all_errors = income_stats.get("errors", [])
     return {
         "report_date": report_date.isoformat(),
         "positions_imported": len(all_positions),
         "positions_replaced": deleted,
+        "incomes_imported": income_stats["incomes"],
+        "incomes_duplicates": income_stats["duplicates"],
+        "incomes_skipped": income_stats["skipped"],
         "institution": institution,
-        "errors": [],
+        "errors": all_errors,
     }
