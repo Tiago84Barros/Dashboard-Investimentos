@@ -195,21 +195,6 @@ if not df_inc.empty:
         fig_tipo.update_layout(margin=dict(t=10), paper_bgcolor="rgba(0,0,0,0)")
         st.plotly_chart(fig_tipo, use_container_width=True)
 
-    # Renda acumulada
-    st.markdown("**Renda Acumulada**")
-    df_inc_sorted = df_inc.sort_values("date")
-    df_inc_sorted["renda_acumulada"] = df_inc_sorted["amount"].cumsum()
-    fig_cum = px.area(
-        df_inc_sorted, x="date", y="renda_acumulada",
-        labels={"date": "Data", "renda_acumulada": "Renda Acumulada (R$)"},
-        color_discrete_sequence=["#ffc850"],
-    )
-    fig_cum.update_layout(
-        hovermode="x unified", margin=dict(t=10),
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-    )
-    st.plotly_chart(fig_cum, use_container_width=True)
-
     # Top pagadores
     st.markdown("**Top Pagadores de Proventos**")
     try:
