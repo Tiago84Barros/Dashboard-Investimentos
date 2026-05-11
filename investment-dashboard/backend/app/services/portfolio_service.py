@@ -93,11 +93,15 @@ def _current_us_prices(tickers: list[str]) -> dict[str, Decimal]:
 
 
 def _costs_from_transactions(db: Session) -> dict[str, Decimal]:
-    """Calcula custo total por ticker-base a partir das transações nacionais em BRL."""
+    """Calcula custo total por ticker-base a partir das transações nacionais em BRL.
+    Reinicia o custo quando a posição é totalmente vendida (venda completa → zero).
+    """
     transactions = db.query(Transaction).order_by(Transaction.date.asc(), Transaction.id.asc()).all()
     transactions = sorted(transactions, key=lambda t: (t.date, _TYPE_PRIORITY.get(t.type, 1), t.id))
 
-    raw: dict[int, dict] = defaultdict(lambda: {"ticker": "", "quantity": Decimal("0"), "gross_cost": Decimal("0")})
+    raw: dict[int, dict] = defaultdict(lambda: {
+        "ticker": "", "quantity": Decimal("0"), "gross_cost": Decimal("0"),
+    })
 
     for tx in transactions:
         if str(tx.external_id or "").startswith("nomad-"):
@@ -108,6 +112,10 @@ def _costs_from_transactions(db: Session) -> dict[str, Decimal]:
         total = Decimal(str(tx.total or 0))
 
         if tx.type in _BUY_TYPES:
+            # Se posição estava zerada, reinicia (ciclo novo após venda total)
+            if bucket["quantity"] <= Decimal("0.001"):
+                bucket["quantity"] = Decimal("0")
+                bucket["gross_cost"] = Decimal("0")
             bucket["quantity"] += qty
             bucket["gross_cost"] += total
         elif tx.type in _SELL_TYPES:
@@ -130,6 +138,47 @@ def _costs_from_transactions(db: Session) -> dict[str, Decimal]:
             base = _TICKER_RENAMES.get(base, base)
             result[base] = result.get(base, Decimal("0")) + item["gross_cost"]
     return result
+
+
+def position_inception_dates(db: Session) -> dict[int, object]:
+    """Retorna, por asset_id, a data da primeira compra após a última venda total.
+
+    Quando um ativo é vendido completamente e depois recomprado, apenas o histórico
+    a partir da recompra é relevante (preço médio, dividendos, etc.).
+    Ativos nunca vendidos na totalidade retornam None (sem corte de data).
+    """
+    transactions = db.query(Transaction).order_by(Transaction.date.asc(), Transaction.id.asc()).all()
+    transactions = sorted(transactions, key=lambda t: (t.date, _TYPE_PRIORITY.get(t.type, 1), t.id))
+
+    # asset_id → {"quantity", "inception_date", "zeroed"}
+    state: dict[int, dict] = defaultdict(lambda: {
+        "quantity": Decimal("0"), "inception_date": None, "zeroed": False,
+    })
+
+    for tx in transactions:
+        if str(tx.external_id or "").startswith("nomad-"):
+            continue
+        s = state[tx.asset_id]
+        qty = Decimal(str(tx.quantity or 0))
+
+        if tx.type in _BUY_TYPES:
+            # Posição estava zerada → esta compra é o início do novo ciclo
+            if s["quantity"] <= Decimal("0.001"):
+                if s["zeroed"]:
+                    s["inception_date"] = tx.date
+                s["quantity"] = Decimal("0")
+            s["quantity"] += qty
+        elif tx.type in _SELL_TYPES:
+            s["quantity"] -= qty
+            if s["quantity"] < 0:
+                s["quantity"] = Decimal("0")
+            if s["quantity"] <= Decimal("0.001"):
+                s["quantity"] = Decimal("0")
+                s["zeroed"] = True   # marcado: houve venda total
+        elif tx.type in _SPLIT_TYPES:
+            s["quantity"] += qty
+
+    return {asset_id: s["inception_date"] for asset_id, s in state.items()}
 
 
 def _build_from_xp_snapshot(db: Session, report_date) -> list[dict]:

@@ -11,6 +11,7 @@ from app.db.models.account import Account
 from app.db.models.asset import Asset
 from app.db.models.income import Income
 from app.schemas.income import IncomeCreate, IncomeOut
+from app.services.portfolio_service import position_inception_dates
 
 router = APIRouter(prefix="/incomes", tags=["incomes"])
 
@@ -19,6 +20,10 @@ router = APIRouter(prefix="/incomes", tags=["incomes"])
 def list_incomes(
     account_id: Optional[int] = Query(None),
     asset_id: Optional[int] = Query(None),
+    current_cycle_only: bool = Query(True, description=(
+        "Quando True (padrão), exclui rendimentos anteriores à última "
+        "venda total + recompra do ativo."
+    )),
     db: Session = Depends(get_db),
 ):
     q = select(Income).order_by(Income.date.desc())
@@ -26,7 +31,20 @@ def list_incomes(
         q = q.where(Income.account_id == account_id)
     if asset_id:
         q = q.where(Income.asset_id == asset_id)
-    return db.execute(q).scalars().all()
+
+    incomes = db.execute(q).scalars().all()
+
+    if not current_cycle_only:
+        return incomes
+
+    # Filtra cada rendimento pela data de reinício da posição
+    inception = position_inception_dates(db)
+    result = []
+    for inc in incomes:
+        cutoff = inception.get(inc.asset_id)
+        if cutoff is None or inc.date >= cutoff:
+            result.append(inc)
+    return result
 
 
 @router.post("", response_model=IncomeOut, status_code=status.HTTP_201_CREATED)
