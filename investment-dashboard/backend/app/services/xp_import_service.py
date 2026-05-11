@@ -9,8 +9,8 @@ Abas processadas:
   Posição - Ações          → asset_type = "stock"
   Posição - Empréstimos    → asset_type = "stock", is_loaned = True
   Posição - ETF            → asset_type = "etf"
-  Posição - Fundos         → asset_type = "fii"
-  Posição - Renda Fixa     → asset_type = "renda_fixa"
+  Posição - Fundos         → asset_type = "fii" (FIIs) ou "fundo_rf" (Fundos RF)
+  Posição - Renda Fixa     → asset_type = "renda_fixa" (CDB/LCI…) ou "fundo_rf" (CFF)
   Posição - Tesouro Direto → asset_type = "tesouro"
 """
 from __future__ import annotations

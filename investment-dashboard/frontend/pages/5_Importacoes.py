@@ -419,8 +419,9 @@ with st.expander("ℹ️ O que cada fonte importa"):
 - Posições em Ações
 - Posições em Empréstimos (doador)
 - ETFs
-- FIIs (Fundos)
-- Renda Fixa (CDB, CFF…)
+- FIIs (Fundos Imobiliários)
+- Fundos RF (CFF e similares)
+- Renda Fixa (CDB, LCI, LCA, CRI…)
 - Tesouro Direto
 """)
     with c2:

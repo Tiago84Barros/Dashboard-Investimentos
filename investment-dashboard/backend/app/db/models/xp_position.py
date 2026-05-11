@@ -26,7 +26,7 @@ class XPPosition(Base):
     # Identificação do ativo
     ticker: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
     asset_name: Mapped[str] = mapped_column(String(250), nullable=False, default="")
-    # stock | fii | etf | renda_fixa | tesouro
+    # stock | fii | fundo_rf | etf | renda_fixa | tesouro
     asset_type: Mapped[str] = mapped_column(String(30), nullable=False, default="stock")
 
     # Posição

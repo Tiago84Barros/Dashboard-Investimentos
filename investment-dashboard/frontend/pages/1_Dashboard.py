@@ -870,7 +870,7 @@ radar_vals = [
     min(fii_pct * 2, 100),
     max(0.0, 100 - n_efetivo * 8),
     min(dy_carteira * 8, 100),
-    min((tesouro_pct + rf_pct) * 1.2, 100),
+    min((tesouro_pct + rf_pct + fundo_rf_pct) * 1.2, 100),
 ]
 
 # Fecha o polígono

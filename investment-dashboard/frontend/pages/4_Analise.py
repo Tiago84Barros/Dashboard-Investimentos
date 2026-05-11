@@ -2012,8 +2012,9 @@ with tab6:
 
     for _, row in df.iterrows():
         if row["peso"] > 10.0 and row["asset_type"] not in ("stock","fii"):
+            tipo_disp = _tipo_labels.get(row["asset_type"], row["asset_type"])
             all_alerts.append(("yellow","warn","Concentração elevada",
-                f"{row['ticker']} ({row['asset_type']}) = {row['peso']:.1f}% da carteira.",
+                f"{row['ticker']} ({tipo_disp}) = {row['peso']:.1f}% da carteira.",
                 "Geral"))
 
     if not all_alerts:
