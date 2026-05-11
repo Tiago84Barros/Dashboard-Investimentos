@@ -480,7 +480,8 @@ dy_carteira  = (renda_total / total_cost * 100) if total_cost > 0 else 0.0
 _ytd_abs        = None   # R$ absoluto desde 01/jan
 _ytd_pct        = None   # % desde 01/jan
 _first_snap_iso = None   # data do primeiro snapshot disponível
-_vs_ipca_pct    = None   # retorno real acima/abaixo do IPCA (pp)
+_vs_ipca_pct       = None   # retorno real acima/abaixo do IPCA (pp)
+_retorno_total_pct = resultado_pct  # fallback: sem dividendos
 _ipca_acum      = -999.0 # IPCA acumulado desde início
 
 if snapshots:
@@ -536,7 +537,12 @@ if _first_snap_iso:
     _ipca_acum = _load_ipca_acum(_first_snap_iso)
     if _ipca_acum != -999.0:
         # retorno real = retorno carteira − IPCA (em pontos percentuais)
-        _vs_ipca_pct = resultado_pct - _ipca_acum
+        # Retorno total = valorização + dividendos recebidos (histórico completo)
+        _retorno_total_pct = (
+            ((total_market - total_cost + renda_total) / total_cost * 100)
+            if total_cost > 0 else resultado_pct
+        )
+        _vs_ipca_pct = _retorno_total_pct - _ipca_acum
 
 # ── Distribuição por tipo ──────────────────────────────────────────────────────
 
@@ -587,7 +593,7 @@ if _vs_ipca_pct is not None:
     _ipca_sign     = "+" if _vs_ipca_pct >= 0 else ""
     _ipca_color    = "kpi-pos" if _vs_ipca_pct >= 0 else "kpi-neg"
     _ipca_val_html = f"{_ipca_sign}{_pct(_vs_ipca_pct)}"
-    _ipca_sub_html = f"IPCA acumulado: {_pct(_ipca_acum)} | Retorno: {_pct(resultado_pct)}"
+    _ipca_sub_html = f"IPCA acumulado: {_pct(_ipca_acum)} | Retorno total: {_pct(_retorno_total_pct)}"
 
 st.markdown(
     f"""
