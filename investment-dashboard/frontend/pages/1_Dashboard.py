@@ -305,6 +305,33 @@ def _load_index_series(dates_iso: tuple) -> dict:
     return result
 
 
+@st.cache_data(ttl=3600, show_spinner=False)
+def _load_ipca_acum(start_iso: str) -> float:
+    """
+    Retorna IPCA acumulado (%) desde start_iso até hoje via API BCB (série 433).
+    Retorna -999.0 em caso de erro ou dados insuficientes.
+    """
+    try:
+        start_ts  = pd.Timestamp(str(start_iso)[:10])
+        start_bcb = start_ts.strftime("%d/%m/%Y")
+        end_bcb   = pd.Timestamp.now().strftime("%d/%m/%Y")
+        url = (
+            f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados"
+            f"?formato=json&dataInicial={start_bcb}&dataFinal={end_bcb}"
+        )
+        r = requests.get(url, timeout=8)
+        r.raise_for_status()
+        raw = r.json()
+        if not raw:
+            return -999.0
+        acum = 1.0
+        for x in raw:
+            acum *= 1.0 + float(x["valor"].replace(",", ".")) / 100.0
+        return round((acum - 1.0) * 100.0, 2)
+    except Exception:
+        return -999.0
+
+
 def _normalize100(vals: list) -> list:
     """Normaliza lista para base 100 no primeiro valor não-None/não-zero."""
     base = next((v for v in vals if v and v > 0), None)
@@ -449,6 +476,49 @@ dy_projetado = (renda_12m / _base_dy * 100) if _base_dy > 0 else 0.0
 # DY histórico (mantido para observações e radar)
 dy_carteira  = (renda_total / total_cost * 100) if total_cost > 0 else 0.0
 
+# ── Ganho no Ano (YTD) e Retorno vs IPCA ──────────────────────────────────────
+_ytd_abs        = None   # R$ absoluto desde 01/jan
+_ytd_pct        = None   # % desde 01/jan
+_first_snap_iso = None   # data do primeiro snapshot disponível
+_vs_ipca_pct    = None   # retorno real acima/abaixo do IPCA (pp)
+_ipca_acum      = -999.0 # IPCA acumulado desde início
+
+if snapshots:
+    _df_kpi = pd.DataFrame(snapshots)
+    _df_kpi["report_date"] = pd.to_datetime(_df_kpi["report_date"], errors="coerce")
+    _df_kpi = _df_kpi.dropna(subset=["report_date"]).sort_values("report_date")
+
+    for _c in ["total_market", "total_invested"]:
+        if _c in _df_kpi.columns:
+            _df_kpi[_c] = pd.to_numeric(_df_kpi[_c], errors="coerce").fillna(0.0)
+
+    # Valor representativo de cada snapshot
+    _df_kpi["_val"] = _df_kpi.apply(
+        lambda r: float(r.get("total_market", 0))
+        if float(r.get("total_market", 0)) > 0.1 * max(float(r.get("total_invested", 1)), 1)
+        else float(r.get("total_invested", 0)),
+        axis=1,
+    )
+
+    if not _df_kpi.empty:
+        _first_snap_iso = _df_kpi["report_date"].iloc[0].date().isoformat()
+
+    # YTD: último snapshot antes de 01/jan do ano corrente vs patrimônio hoje
+    _year_start  = pd.Timestamp(f"{datetime.now().year}-01-01")
+    _before_year = _df_kpi[_df_kpi["report_date"] <= _year_start]
+    if not _before_year.empty:
+        _val_ini = float(_before_year["_val"].iloc[-1])
+        if _val_ini > 0:
+            _ytd_abs = patrimonio - _val_ini
+            _ytd_pct = (_ytd_abs / _val_ini) * 100.0
+
+# IPCA acumulado desde o primeiro snapshot
+if _first_snap_iso:
+    _ipca_acum = _load_ipca_acum(_first_snap_iso)
+    if _ipca_acum != -999.0:
+        # retorno real = retorno carteira − IPCA (em pontos percentuais)
+        _vs_ipca_pct = resultado_pct - _ipca_acum
+
 # ── Distribuição por tipo ──────────────────────────────────────────────────────
 
 type_cost = df.groupby("asset_type")["gross_cost"].sum().to_dict()
@@ -490,7 +560,28 @@ else:
 res_color = "kpi-pos" if resultado_abs >= 0 else "kpi-neg"
 res_sign  = "+" if resultado_abs >= 0 else ""
 
-st.markdown(f"""
+# ── YTD helpers ────────────────────────────────────────────────────────────────
+_ytd_color = "kpi-neu"
+_ytd_val_html = "—"
+_ytd_sub_html = "Sem snapshot do início do ano"
+if _ytd_abs is not None and _ytd_pct is not None:
+    _ytd_sign  = "+" if _ytd_abs >= 0 else ""
+    _ytd_color = "kpi-pos" if _ytd_abs >= 0 else "kpi-neg"
+    _ytd_val_html = f"{_ytd_sign}{_brs(_ytd_abs, 0)}"
+    _ytd_sub_html = f"{_ytd_sign}{_pct(_ytd_pct)} desde 01/jan/{datetime.now().year}"
+
+# ── vs IPCA helpers ────────────────────────────────────────────────────────────
+_ipca_color    = "kpi-neu"
+_ipca_val_html = "—"
+_ipca_sub_html = "Dados IPCA indisponíveis"
+if _vs_ipca_pct is not None:
+    _ipca_sign     = "+" if _vs_ipca_pct >= 0 else ""
+    _ipca_color    = "kpi-pos" if _vs_ipca_pct >= 0 else "kpi-neg"
+    _ipca_val_html = f"{_ipca_sign}{_pct(_vs_ipca_pct)}"
+    _ipca_sub_html = f"IPCA acumulado: {_pct(_ipca_acum)} | Retorno: {_pct(resultado_pct)}"
+
+st.markdown(
+    f"""
 <div class="kpi-grid">
   <div class="kpi-card">
     <div class="kpi-label">Patrimônio Total</div>
@@ -498,9 +589,29 @@ st.markdown(f"""
     <div class="kpi-sub">{n_ativos} posições ativas</div>
   </div>
   <div class="kpi-card">
+    <div class="kpi-label">🇧🇷 Brasil</div>
+    <div class="kpi-value">{_brs(_market_br, 0)}</div>
+    <div class="kpi-sub">{_pct(_pct_br)} do patrimônio</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">🌍 Exterior</div>
+    <div class="kpi-value">{_brs(_market_intl, 0)}</div>
+    <div class="kpi-sub">{_pct(_pct_intl)} do patrimônio</div>
+  </div>
+  <div class="kpi-card">
     <div class="kpi-label">Resultado Acumulado</div>
     <div class="kpi-value {res_color}">{res_sign}{_brs(resultado_abs, 0)}</div>
     <div class="kpi-sub {res_color}">{res_sign}{_pct(resultado_pct)}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Ganho no Ano (YTD)</div>
+    <div class="kpi-value {_ytd_color}">{_ytd_val_html}</div>
+    <div class="kpi-sub {_ytd_color}">{_ytd_sub_html}</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Retorno vs Inflação (IPCA)</div>
+    <div class="kpi-value {_ipca_color}">{_ipca_val_html}</div>
+    <div class="kpi-sub">{_ipca_sub_html}</div>
   </div>
   <div class="kpi-card">
     <div class="kpi-label">Renda Recebida (12m)</div>
@@ -517,18 +628,10 @@ st.markdown(f"""
     <div class="kpi-value kpi-neu">{n_ativos}</div>
     <div class="kpi-sub">N efetivo: {n_efetivo}</div>
   </div>
-  <div class="kpi-card">
-    <div class="kpi-label">🇧🇷 Brasil</div>
-    <div class="kpi-value">{_brs(_market_br, 0)}</div>
-    <div class="kpi-sub">{_pct(_pct_br)} do patrimônio</div>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-label">🌍 Exterior</div>
-    <div class="kpi-value">{_brs(_market_intl, 0)}</div>
-    <div class="kpi-sub">{_pct(_pct_intl)} do patrimônio</div>
-  </div>
 </div>
-""", unsafe_allow_html=True)
+""",
+    unsafe_allow_html=True,
+)
 
 st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
 
