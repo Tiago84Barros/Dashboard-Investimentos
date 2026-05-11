@@ -995,7 +995,7 @@ def _logo_html(ticker: str, atype: str) -> str:
             f'background:rgba(99,202,183,0.2);align-items:center;justify-content:center;'
             f'font-size:0.82rem;font-weight:700;color:#63cab7;flex-shrink:0;">{esc[:2]}</div>'
         )
-    initials = {"tesouro": "TD", "renda_fixa": "RF"}.get(atype, ticker[:2])
+    initials = {"tesouro": "TD", "renda_fixa": "RF", "fundo_rf": "FR"}.get(atype, ticker[:2])
     return (
         f'<div style="width:36px;height:36px;border-radius:8px;'
         f'background:rgba(255,200,80,0.18);display:flex;align-items:center;justify-content:center;'
@@ -1392,11 +1392,12 @@ df["renda_recebida"] = df["ticker"].map(renda_por_ticker).fillna(0.0)
 total = df["gross_cost"].sum()
 df["peso"] = df["gross_cost"] / total * 100 if total > 0 else 0.0
 
-df_stocks  = df[df["asset_type"] == "stock"].copy()
-df_fiis    = df[df["asset_type"] == "fii"].copy()
-df_etfs    = df[df["asset_type"] == "etf"].copy()
-df_tesouro = df[df["asset_type"] == "tesouro"].copy()
-df_rf      = df[df["asset_type"] == "renda_fixa"].copy()
+df_stocks   = df[df["asset_type"] == "stock"].copy()
+df_fiis     = df[df["asset_type"] == "fii"].copy()
+df_etfs     = df[df["asset_type"] == "etf"].copy()
+df_tesouro  = df[df["asset_type"] == "tesouro"].copy()
+df_rf       = df[df["asset_type"] == "renda_fixa"].copy()
+df_fundo_rf = df[df["asset_type"] == "fundo_rf"].copy()
 
 df["valorizacao_pct"] = 0.0
 mask_mv = (df["market_value"] > 0) & (df["gross_cost"] > 0)
@@ -1407,7 +1408,7 @@ df.loc[mask_mv, "valorizacao_pct"] = (
 
 _tipo_labels = {
     "stock": "Ações", "fii": "FII", "etf": "ETF",
-    "tesouro": "Tesouro Direto", "renda_fixa": "Renda Fixa",
+    "tesouro": "Tesouro Direto", "renda_fixa": "Renda Fixa (CDB)", "fundo_rf": "Fundo RF",
 }
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -1438,11 +1439,12 @@ with tab1:
         else "—"
     )
 
-    pct_stocks = df_stocks["gross_cost"].sum() / total * 100 if total else 0
-    pct_fiis   = df_fiis["gross_cost"].sum()   / total * 100 if total else 0
-    pct_td     = df_tesouro["gross_cost"].sum() / total * 100 if total else 0
-    pct_etf    = df_etfs["gross_cost"].sum()    / total * 100 if total else 0
-    pct_rf     = df_rf["gross_cost"].sum()      / total * 100 if total else 0
+    pct_stocks   = df_stocks["gross_cost"].sum()   / total * 100 if total else 0
+    pct_fiis     = df_fiis["gross_cost"].sum()     / total * 100 if total else 0
+    pct_td       = df_tesouro["gross_cost"].sum()  / total * 100 if total else 0
+    pct_etf      = df_etfs["gross_cost"].sum()     / total * 100 if total else 0
+    pct_rf       = df_rf["gross_cost"].sum()       / total * 100 if total else 0
+    pct_fundo_rf = df_fundo_rf["gross_cost"].sum() / total * 100 if total else 0
 
     st.markdown(f"""
 <div class="an-grid">
@@ -1490,7 +1492,12 @@ with tab1:
     <div class="an-sub">{len(df_tesouro)} títulos · {_brs(df_tesouro["gross_cost"].sum(), 0)}</div>
   </div>
   <div class="an-card">
-    <div class="an-label">% Renda Fixa</div>
+    <div class="an-label">% Fundo RF</div>
+    <div class="an-value" style="color:#7C3AED;">{_br(pct_fundo_rf, 1)}%</div>
+    <div class="an-sub">{len(df_fundo_rf)} fundos · {_brs(df_fundo_rf["gross_cost"].sum(), 0)}</div>
+  </div>
+  <div class="an-card">
+    <div class="an-label">% Renda Fixa (CDB)</div>
     <div class="an-value" style="color:#A855F7;">{_br(pct_rf, 1)}%</div>
     <div class="an-sub">{len(df_rf)} títulos · {_brs(df_rf["gross_cost"].sum(), 0)}</div>
   </div>
@@ -1501,7 +1508,7 @@ with tab1:
     _col_pie, _col_top = st.columns(2)
     with _col_pie:
         st.markdown("**Distribuição por Classe de Ativo**")
-        _col_colors = {"Ações":"#4C9BE8","FII":"#E84C9B","ETF":"#F5A623","Tesouro Direto":"#2ECC71","Renda Fixa":"#A855F7"}
+        _col_colors = {"Ações":"#4C9BE8","FII":"#E84C9B","ETF":"#F5A623","Tesouro Direto":"#2ECC71","Fundo RF":"#7C3AED","Renda Fixa (CDB)":"#A855F7","Renda Fixa":"#A855F7"}
         df_pie = df.groupby("asset_type")["gross_cost"].sum().reset_index()
         df_pie["label"] = df_pie["asset_type"].map(lambda x: _tipo_labels.get(x, x))
         fig_pie = go.Figure(go.Pie(

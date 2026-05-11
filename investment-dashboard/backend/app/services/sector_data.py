@@ -138,6 +138,8 @@ def get_sector(ticker: str, asset_type: str = "stock") -> str:
         return "Tesouro Direto"
     if asset_type == "renda_fixa":
         return "Renda Fixa"
+    if asset_type == "fundo_rf":
+        return "Fundo RF"
     if asset_type == "etf":
         return "ETF"
 

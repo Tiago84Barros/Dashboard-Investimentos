@@ -355,6 +355,7 @@ def _segment_vals(df_s: pd.DataFrame, segment: str) -> list:
             v = float((by_type.get("etf") or {}).get("market") or 0)
         elif segment == "Renda Fixa + TD":
             v  = float((by_type.get("renda_fixa") or {}).get("market") or 0)
+            v += float((by_type.get("fundo_rf")   or {}).get("market") or 0)
             v += float((by_type.get("tesouro")    or {}).get("market") or 0)
         else:
             v = 0.0
@@ -562,12 +563,13 @@ type_cost = df.groupby("asset_type")["gross_cost"].sum().to_dict()
 def _type_pct(t: str) -> float:
     return (type_cost.get(t, 0.0) / total_cost * 100) if total_cost > 0 else 0.0
 
-acoes_pct   = _type_pct("stock")
-fii_pct     = _type_pct("fii")
-etf_pct     = _type_pct("etf")
-tesouro_pct = _type_pct("tesouro")
-rf_pct      = _type_pct("renda_fixa")
-renda_conservadora = tesouro_pct + rf_pct
+acoes_pct    = _type_pct("stock")
+fii_pct      = _type_pct("fii")
+etf_pct      = _type_pct("etf")
+tesouro_pct  = _type_pct("tesouro")
+rf_pct       = _type_pct("renda_fixa")
+fundo_rf_pct = _type_pct("fundo_rf")
+renda_conservadora = tesouro_pct + rf_pct + fundo_rf_pct
 
 # HHI e N efetivo
 df["peso"] = df["gross_cost"] / total_cost if total_cost > 0 else 0.0
@@ -1257,7 +1259,8 @@ _TIPO_LABELS = {
     "fii":        "FII",
     "etf":        "ETF Brasil",
     "tesouro":    "Tesouro Direto",
-    "renda_fixa": "Renda Fixa",
+    "renda_fixa": "Renda Fixa (CDB)",
+    "fundo_rf":   "Fundo RF",
 }
 _TIPO_COLORS = {
     "Ações":              "#4C9BE8",
@@ -1266,7 +1269,9 @@ _TIPO_COLORS = {
     "ETF (Brasil)":       "#F5A623",   # alias de compatibilidade
     "ETF Internacional":  "#63cab7",
     "Tesouro Direto":     "#2ECC71",
-    "Renda Fixa":         "#A855F7",
+    "Renda Fixa (CDB)":   "#A855F7",
+    "Renda Fixa":         "#A855F7",   # alias de compatibilidade
+    "Fundo RF":           "#7C3AED",
     "Outros":             "#8b9ab0",
 }
 

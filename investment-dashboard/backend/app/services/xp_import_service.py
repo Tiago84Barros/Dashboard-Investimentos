@@ -214,26 +214,37 @@ def _parse_etf(ws, report_date: date, institution: str) -> list[XPPosition]:
     return positions
 
 
+_FUNDO_RF_KEYWORDS = ("renda fixa", "rf", "firf", "ficrf", "fic rf")
+
+
+def _is_fundo_rf(tipo_str: str) -> bool:
+    t = (tipo_str or "").strip().lower()
+    return any(kw in t for kw in _FUNDO_RF_KEYWORDS)
+
+
 def _parse_fundos(ws, report_date: date, institution: str) -> list[XPPosition]:
     """
-    Aba: Posição - Fundos  (FIIs listados em bolsa)
+    Aba: Posição - Fundos  (FIIs listados em bolsa e Fundos de Renda Fixa)
     Colunas: Produto | Inst. | Conta | CódNeg | CNPJ | ISIN | Tipo |
              Administrador | Qtd | QtdDisp | QtdIndispon | Motivo | PreçoFech | ValorAtualizado
+    Tipo (col 6) diferencia FII de Fundo RF.
     """
     positions = []
     for row in _rows(ws):
         ticker_raw, name = _extract_ticker_name(row[0])
         ticker = ticker_raw.upper().strip()
+        tipo_col = str(row[6]).strip() if len(row) > 6 and row[6] else ""
         qty = _decimal(row[8])
         price = _decimal(row[12])
         value = _decimal(row[13])
         if qty is None or qty <= 0:
             continue
+        asset_type = "fundo_rf" if _is_fundo_rf(tipo_col) else "fii"
         positions.append(XPPosition(
             report_date=report_date,
             ticker=ticker,
             asset_name=name,
-            asset_type="fii",
+            asset_type=asset_type,
             quantity=qty,
             market_price=price,
             market_value=value,

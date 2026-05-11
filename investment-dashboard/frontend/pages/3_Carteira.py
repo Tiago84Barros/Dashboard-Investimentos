@@ -339,7 +339,8 @@ TIPO_LABEL_MAP = {
     "fii":        "FII",
     "etf":        "ETF",
     "tesouro":    "Tesouro Direto",
-    "renda_fixa": "Renda Fixa",
+    "renda_fixa": "Renda Fixa (CDB)",
+    "fundo_rf":   "Fundo RF",
 }
 
 def _tipo_label(row) -> str:
@@ -429,13 +430,15 @@ TYPE_CONFIG = {
     "etf":        ("📦 ETFs (Brasil)",         "badge-etf",     "#ca9663"),
     "etf_intl":   ("🌍 ETF Internacional",     "badge-intl",    "#4C9BE8"),
     "tesouro":    ("🏛️ Tesouro Direto",        "badge-tesouro", "#ffc850"),
-    "renda_fixa": ("💳 Renda Fixa",            "badge-rf",      "#63ca96"),
+    "fundo_rf":   ("📂 Fundo RF",              "badge-fundo-rf","#7C3AED"),
+    "renda_fixa": ("💳 Renda Fixa (CDB)",      "badge-rf",      "#63ca96"),
 }
-TYPE_ORDER = ["stock", "fii", "etf", "etf_intl", "tesouro", "renda_fixa"]
+TYPE_ORDER = ["stock", "fii", "etf", "etf_intl", "tesouro", "fundo_rf", "renda_fixa"]
 
 BADGE_LABELS = {
     "stock":    "Ação",   "fii":    "FII",    "etf":     "ETF",
-    "etf_intl": "USD",    "tesouro":"Tesouro","renda_fixa":"Renda Fixa",
+    "etf_intl": "USD",    "tesouro":"Tesouro","fundo_rf": "Fundo RF",
+    "renda_fixa":"CDB",
 }
 
 # ── Mapa de tipo de FII ────────────────────────────────────────────────────────
@@ -518,13 +521,13 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
     name_esc    = _html.escape(name_disp)
     atype       = str(row.get("asset_type") or "stock")
 
-    # Para renda_fixa, extrai o tipo do produto do asset_name ("CRI — Emissor" → "CRI")
+    # Para renda_fixa e fundo_rf, extrai o tipo do produto do asset_name
     # em vez de exibir o código CETIP bruto ("4606422UNA")
-    if atype == "renda_fixa":
+    if atype in ("renda_fixa", "fundo_rf"):
         parts = name_raw.replace(" - ", " — ").split(" — ")
         ticker_disp = parts[0].strip()
         if not ticker_disp or len(ticker_disp) > 20:
-            ticker_disp = "Renda Fixa"
+            ticker_disp = "Renda Fixa" if atype == "renda_fixa" else "Fundo RF"
     else:
         ticker_disp = ticker_raw
 
@@ -568,7 +571,7 @@ def _card(row: pd.Series, total_patrimonio: float) -> str:
     elif is_intl:
         logo_tag = f'<div class="company-logo-placeholder" style="background:rgba(76,155,232,.2);color:#4C9BE8;">🌍</div>'
     else:
-        initials = {"tesouro": "TD", "renda_fixa": "RF"}.get(atype, ticker_raw[:2])
+        initials = {"tesouro": "TD", "renda_fixa": "RF", "fundo_rf": "FR"}.get(atype, ticker_raw[:2])
         logo_tag = f'<div class="company-logo-placeholder">{initials}</div>'
 
     qty_str = f"{_br(qty, 0)}" if qty >= 1 and qty == int(qty) else f"{_br(qty, 4)}"
@@ -733,7 +736,9 @@ TIPO_COLORS_CHART = {
     "ETF":                "#ca9663",
     "ETF Internacional":  "#4C9BE8",
     "Tesouro Direto":     "#ffc850",
-    "Renda Fixa":         "#63ca96",
+    "Fundo RF":           "#7C3AED",
+    "Renda Fixa (CDB)":   "#63ca96",
+    "Renda Fixa":         "#63ca96",   # alias de compatibilidade
     "Outros":             "#8b9ab0",
 }
 
