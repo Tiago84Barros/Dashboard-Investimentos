@@ -579,16 +579,6 @@ else:
 res_color = "kpi-pos" if resultado_abs >= 0 else "kpi-neg"
 res_sign  = "+" if resultado_abs >= 0 else ""
 
-# ── YTD helpers ────────────────────────────────────────────────────────────────
-_ytd_color = "kpi-neu"
-_ytd_val_html = "—"
-_ytd_sub_html = "Sem snapshot anterior a 01/jan"
-if _ytd_abs is not None and _ytd_pct is not None:
-    _ytd_sign  = "+" if _ytd_abs >= 0 else ""
-    _ytd_color = "kpi-pos" if _ytd_abs >= 0 else "kpi-neg"
-    _ytd_val_html = f"{_ytd_sign}{_brs(_ytd_abs, 0)}"
-    _ytd_sub_html = f"{_ytd_sign}{_pct(_ytd_pct)} de valorização em {datetime.now().year}"
-
 # ── vs IPCA helpers ────────────────────────────────────────────────────────────
 _ipca_color    = "kpi-neu"
 _ipca_val_html = "—"
@@ -621,11 +611,6 @@ st.markdown(
     <div class="kpi-label">Resultado Acumulado</div>
     <div class="kpi-value {res_color}">{res_sign}{_brs(resultado_abs, 0)}</div>
     <div class="kpi-sub {res_color}">{res_sign}{_pct(resultado_pct)}</div>
-  </div>
-  <div class="kpi-card">
-    <div class="kpi-label">Ganho no Ano (YTD)</div>
-    <div class="kpi-value {_ytd_color}">{_ytd_val_html}</div>
-    <div class="kpi-sub {_ytd_color}">{_ytd_sub_html}</div>
   </div>
   <div class="kpi-card">
     <div class="kpi-label">Retorno vs Inflação (IPCA)</div>
