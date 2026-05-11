@@ -631,11 +631,6 @@ st.markdown(
     <div class="kpi-sub {res_color}">{res_sign}{_pct(resultado_pct)}</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">Retorno aprox. vs IPCA (12m)</div>
-    <div class="kpi-value {_ipca_color}">{_ipca_val_html}</div>
-    <div class="kpi-sub">{_ipca_sub_html}</div>
-  </div>
-  <div class="kpi-card">
     <div class="kpi-label">Renda Recebida (12m)</div>
     <div class="kpi-value kpi-pos">{_brs(renda_12m, 0)}</div>
     <div class="kpi-sub kpi-neu">Proventos dos últimos 12 meses</div>
@@ -644,6 +639,11 @@ st.markdown(
     <div class="kpi-label">Dividend Yield (12m)</div>
     <div class="kpi-value kpi-pos">{_pct(dy_projetado)}</div>
     <div class="kpi-sub">Renda 12m / Patrimônio atual</div>
+  </div>
+  <div class="kpi-card">
+    <div class="kpi-label">Retorno aprox. vs IPCA (12m)</div>
+    <div class="kpi-value {_ipca_color}">{_ipca_val_html}</div>
+    <div class="kpi-sub">{_ipca_sub_html}</div>
   </div>
   <div class="kpi-card">
     <div class="kpi-label">Nº de Ativos</div>
