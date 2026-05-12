@@ -10,6 +10,7 @@ from app.api.v1.endpoints.incomes import router as incomes_router
 from app.api.v1.endpoints.institutions import router as institutions_router
 from app.api.v1.endpoints.portfolio import router as portfolio_router
 from app.api.v1.endpoints.transactions import router as transactions_router
+from app.api.v1.endpoints.benchmarks import router as benchmarks_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
@@ -22,3 +23,4 @@ api_router.include_router(imports_router)
 api_router.include_router(portfolio_router)
 api_router.include_router(exclusions_router)
 api_router.include_router(position_overrides_router)
+api_router.include_router(benchmarks_router)

@@ -183,3 +183,24 @@ def delete_position_override(ticker: str) -> dict:
     )
     resp.raise_for_status()
     return resp.json()
+
+
+def get_ipca_anual() -> dict[int, float]:
+    """
+    Retorna {ano: ipca_acumulado_%} lido do banco (DB-first).
+
+    O backend verifica automaticamente se os dados estão desatualizados
+    (> 40 dias) e, se necessário, sincroniza com a API do BCB antes de
+    responder. Em caso de falha total, retorna {}.
+    """
+    try:
+        data = _get("/benchmarks/ipca-anual")
+        # A API retorna chaves como strings; converte para int
+        return {int(k): float(v) for k, v in data.items()}
+    except Exception:
+        return {}
+
+
+def sync_ipca() -> dict:
+    """Força a sincronização manual do IPCA com a API do BCB."""
+    return _post("/benchmarks/sync-ipca", {})

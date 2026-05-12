@@ -3,13 +3,12 @@ Análise histórica: evolução do patrimônio por snapshots XP + proventos.
 """
 from __future__ import annotations
 
-import requests
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from api_client import get_assets, get_incomes, get_snapshots
+from api_client import get_assets, get_incomes, get_snapshots, get_ipca_anual
 
 st.set_page_config(page_title="Histórico", page_icon="📈", layout="wide")
 
@@ -126,29 +125,8 @@ st.caption(
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def _fetch_ipca_anual() -> dict[int, float]:
-    """Compõe IPCA acumulado anual a partir da série mensal 433 do BCB."""
-    try:
-        r = requests.get(
-            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados?formato=json",
-            timeout=10,
-        )
-        r.raise_for_status()
-        raw = r.json()
-        df_i = pd.DataFrame(raw)
-        df_i["data"]  = pd.to_datetime(df_i["data"], format="%d/%m/%Y", errors="coerce")
-        df_i["valor"] = pd.to_numeric(
-            df_i["valor"].astype(str).str.replace(",", "."), errors="coerce"
-        )
-        df_i = df_i.dropna(subset=["data", "valor"])
-        df_i["ano"] = df_i["data"].dt.year
-        result: dict[int, float] = {}
-        for year, grp in df_i.groupby("ano"):
-            fators = 1 + grp["valor"].values / 100
-            ipca_ac = (fators.prod() - 1) * 100
-            result[int(year)] = round(float(ipca_ac), 2)
-        return result
-    except Exception:
-        return {}
+    """Retorna IPCA acumulado anual — lido do banco via backend (DB-first)."""
+    return get_ipca_anual()
 
 
 def _calc_retorno_anual(
@@ -406,7 +384,7 @@ elif not _df_retorno.empty:
             '* Ano parcial (em curso). '
             'Metodologia: variação do P&amp;L (market − invested) + proventos recebidos, '
             'dividido pelo patrimônio de mercado no início do ano. '
-            'Retorno real = ((1 + retorno) / (1 + IPCA)) − 1. IPCA: BCB série 433.'
+            'Retorno real = ((1 + retorno) / (1 + IPCA)) − 1. IPCA: BCB série 433 (banco de dados).'
             '</div>',
             unsafe_allow_html=True,
         )
