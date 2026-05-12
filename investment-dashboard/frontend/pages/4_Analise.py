@@ -1529,11 +1529,12 @@ with tab1:
         top15["label"] = top15.apply(
             lambda r: r["ticker"] if not r.get("asset_name") or r["asset_name"]==r["ticker"]
                       else r["asset_name"][:25], axis=1)
+        _top15_sorted = top15.sort_values("gross_cost")
         fig_bar = px.bar(
-            top15.sort_values("gross_cost"), x="gross_cost", y="label", orientation="h",
+            _top15_sorted, x="gross_cost", y="label", orientation="h",
             color="tipo_label", color_discrete_map=_col_colors,
             labels={"gross_cost":"R$","label":"","tipo_label":"Tipo"},
-            text_auto=".2s",
+            text=[f"R$ {_br(v, 0)}" for v in _top15_sorted["gross_cost"]],
         )
         fig_bar.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                               margin=dict(t=10,b=10), height=320, showlegend=False,

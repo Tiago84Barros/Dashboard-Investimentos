@@ -744,13 +744,14 @@ TIPO_COLORS_CHART = {
     "Outros":             "#8b9ab0",
 }
 
+_top20_sorted = top20.sort_values("gross_cost", ascending=True)
 fig = px.bar(
-    top20.sort_values("gross_cost", ascending=True),
+    _top20_sorted,
     x="gross_cost", y="label_eixo", orientation="h",
     color="tipo_label",
     labels={"gross_cost": "Custo Total (R$)", "label_eixo": "Ativo", "tipo_label": "Tipo"},
     color_discrete_map=TIPO_COLORS_CHART,
-    text_auto=".2s",
+    text=[f"R$ {_br(v, 0)}" for v in _top20_sorted["gross_cost"]],
 )
 fig.update_layout(
     showlegend=True,

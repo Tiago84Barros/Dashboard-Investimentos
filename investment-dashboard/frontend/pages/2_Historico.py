@@ -12,6 +12,14 @@ from api_client import get_assets, get_incomes, get_snapshots, get_ipca_anual
 
 st.set_page_config(page_title="Histórico", page_icon="📈", layout="wide")
 
+
+def _br(val: float, decimals: int = 2) -> str:
+    try:
+        s = f"{float(val):,.{decimals}f}"
+        return s.replace(",", "X").replace(".", ",").replace("X", ".")
+    except Exception:
+        return "—"
+
 st.markdown("""
 <style>
 /* Oculta o item "app" do sidebar */
@@ -408,7 +416,7 @@ if not df_inc.empty:
         monthly, x="mes", y="amount",
         labels={"mes": "Mês", "amount": "R$"},
         color_discrete_sequence=["#ffc850"],
-        text_auto=".2f",
+        text=[f"R$ {_br(v)}" for v in monthly["amount"]],
     )
     fig_mensal.update_layout(
         margin=dict(t=10),
@@ -458,7 +466,7 @@ if not df_inc.empty:
             anual, x="ano", y="amount",
             labels={"ano": "Ano", "amount": "R$"},
             color_discrete_sequence=["#8B5CF6"],
-            text_auto=".2f",
+            text=[f"R$ {_br(v)}" for v in anual["amount"]],
         )
         fig_anual.update_layout(margin=dict(t=10), paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)")
         st.plotly_chart(fig_anual, use_container_width=True)
@@ -489,7 +497,7 @@ if not df_inc.empty:
         top_pag, x="amount", y="ticker", orientation="h",
         labels={"ticker": "Ativo", "amount": "R$"},
         color_discrete_sequence=["#10B981"],
-        text_auto=".2f",
+        text=[f"R$ {_br(v)}" for v in top_pag["amount"]],
     )
     fig_top.update_layout(
         yaxis=dict(autorange="reversed"), margin=dict(t=10),
