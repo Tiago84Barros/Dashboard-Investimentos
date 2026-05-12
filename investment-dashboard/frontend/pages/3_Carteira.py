@@ -849,61 +849,59 @@ with st.expander("⚙️ Configurar data de início de posição", expanded=Fals
                     st.info("Nenhuma transação encontrada para este ativo.")
                 else:
                     _df_tx = pd.DataFrame(_txs)
-                    _df_tx["date"]     = pd.to_datetime(_df_tx["date"]).dt.strftime("%d/%m/%Y")
+                    _df_tx["date"]     = pd.to_datetime(_df_tx["date"], errors="coerce")
                     _df_tx["quantity"] = pd.to_numeric(_df_tx["quantity"], errors="coerce")
                     _df_tx["price"]    = pd.to_numeric(_df_tx["price"],    errors="coerce")
                     _df_tx["total"]    = (_df_tx["quantity"] * _df_tx["price"]).round(2)
 
-                    # Quantidade acumulada por ordem cronológica
-                    _df_tx_sorted = _df_tx.sort_values("date")
-                    _qty_acum = []
-                    _running  = 0.0
-                    for _, r in _df_tx_sorted.iterrows():
-                        if str(r.get("type", "")).lower() in ("buy", "split"):
-                            _running += float(r["quantity"] or 0)
-                        elif str(r.get("type", "")).lower() == "sell":
-                            _running -= float(r["quantity"] or 0)
-                        _qty_acum.append(round(_running, 4))
-                    _df_tx_sorted = _df_tx_sorted.copy()
-                    _df_tx_sorted["saldo_acum"] = _qty_acum
+                    # Filtra apenas compras e vendas, ordena por data
+                    _df_tx = _df_tx[
+                        _df_tx["type"].str.lower().isin(["buy", "sell"])
+                    ].sort_values("date").reset_index(drop=True)
 
-                    _type_map = {"buy": "Compra", "sell": "Venda", "split": "Desdobramento"}
-                    _df_tx_sorted["type"] = _df_tx_sorted["type"].map(
-                        lambda x: _type_map.get(str(x).lower(), str(x).capitalize())
-                    )
+                    if _df_tx.empty:
+                        st.info("Nenhuma transação de compra ou venda encontrada para este ativo.")
+                    else:
+                        # Saldo acumulado cronológico
+                        _running  = 0.0
+                        _qty_acum = []
+                        for _, r in _df_tx.iterrows():
+                            if str(r.get("type", "")).lower() == "buy":
+                                _running += float(r["quantity"] or 0)
+                            else:
+                                _running -= float(r["quantity"] or 0)
+                            _qty_acum.append(round(_running, 4))
+                        _df_tx = _df_tx.copy()
+                        _df_tx["saldo_acum"] = _qty_acum
 
-                    _df_show = _df_tx_sorted[[
-                        "date", "type", "quantity", "price", "total", "saldo_acum"
-                    ]].copy()
-                    _df_show.columns = [
-                        "Data", "Tipo", "Quantidade", "Preço (R$)", "Total (R$)", "Saldo acumulado"
-                    ]
-                    _df_show["Preço (R$)"] = _df_show["Preço (R$)"].apply(
-                        lambda v: f"R$ {float(v):,.2f}" if pd.notna(v) else "—"
-                    )
-                    _df_show["Total (R$)"] = _df_show["Total (R$)"].apply(
-                        lambda v: f"R$ {float(v):,.2f}" if pd.notna(v) else "—"
-                    )
+                        _df_tx["type"] = _df_tx["type"].map(
+                            lambda x: "Compra" if str(x).lower() == "buy" else "Venda"
+                        )
+                        _df_tx["date"] = _df_tx["date"].dt.strftime("%d/%m/%Y")
 
-                    st.dataframe(_df_show, use_container_width=True, hide_index=True)
+                        _df_show = _df_tx[["date", "type", "quantity", "price", "total", "saldo_acum"]].copy()
+                        _df_show.columns = ["Data", "Tipo", "Quantidade", "Preço (R$)", "Total (R$)", "Saldo acumulado"]
+                        _df_show["Preço (R$)"] = _df_show["Preço (R$)"].apply(
+                            lambda v: f"R$ {float(v):,.2f}" if pd.notna(v) else "—"
+                        )
+                        _df_show["Total (R$)"] = _df_show["Total (R$)"].apply(
+                            lambda v: f"R$ {float(v):,.2f}" if pd.notna(v) else "—"
+                        )
 
-                    _custo_total = sum(
-                        float(r["quantity"] or 0) * float(r["price"] or 0)
-                        for _, r in _df_tx_sorted.iterrows()
-                        if str(r["Tipo"]) == "Compra"
-                    )
-                    _custo_vendas = sum(
-                        float(r["quantity"] or 0) * float(r["price"] or 0)
-                        for _, r in _df_tx_sorted.iterrows()
-                        if str(r["Tipo"]) == "Venda"
-                    )
-                    st.markdown(
-                        f'<div style="font-size:0.78rem;color:#8b9ab0;margin-top:6px;">'
-                        f'Total compras: <b style="color:#c8d4e0">R$ {_custo_total:,.2f}</b> &nbsp;·&nbsp; '
-                        f'Total vendas: <b style="color:#c8d4e0">R$ {_custo_vendas:,.2f}</b> &nbsp;·&nbsp; '
-                        f'Saldo final: <b style="color:#63cab7">{_running:,.4f} ações</b>'
-                        f'</div>',
-                        unsafe_allow_html=True,
-                    )
+                        st.dataframe(_df_show, use_container_width=True, hide_index=True)
+
+                        _custo_total  = float((_df_tx[_df_tx["type"] == "Compra"]["total"]).sum())
+                        _custo_vendas = float((_df_tx[_df_tx["type"] == "Venda"]["total"]).sum())
+                        _running_final = _running
+
+                        st.markdown(
+                            f'<div style="font-size:0.78rem;color:#8b9ab0;margin-top:6px;">'
+                            f'Total compras: <b style="color:#c8d4e0">R$ {_custo_total:,.2f}</b> &nbsp;·&nbsp; '
+                            f'Total vendas: <b style="color:#c8d4e0">R$ {_custo_vendas:,.2f}</b> &nbsp;·&nbsp; '
+                            f'Saldo final: <b style="color:#63cab7">{_running_final:,.0f} ações</b>'
+                            f'</div>',
+                            unsafe_allow_html=True,
+                        )
+
         except Exception as _e:
             st.warning(f"Não foi possível carregar o histórico: {_e}")
