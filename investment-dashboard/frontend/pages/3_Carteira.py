@@ -14,7 +14,7 @@ import streamlit as st
 from concurrent.futures import ThreadPoolExecutor
 
 from api_client import (
-    get_assets, get_incomes, get_portfolio, wait_for_backend,
+    get_assets, get_incomes, get_portfolio, get_transactions, wait_for_backend,
     get_position_overrides, set_position_override, delete_position_override,
 )
 
@@ -828,3 +828,82 @@ with st.expander("⚙️ Configurar data de início de posição", expanded=Fals
                 st.rerun()
             except Exception as e:
                 st.error(f"Erro ao salvar: {e}")
+
+    # ── Histórico de transações do ticker selecionado ──────────────────────────
+    if ticker_input:
+        st.markdown(f"**📋 Histórico de transações — {ticker_input}**")
+        st.caption("Use as datas abaixo para identificar grupamentos (reverse split) ou ciclos de venda/recompra.")
+        try:
+            # Encontra o asset_id do ticker selecionado
+            _asset_id = None
+            for a in (assets_list or []):
+                if a.get("ticker", "").upper() == ticker_input.upper():
+                    _asset_id = a["id"]
+                    break
+
+            if _asset_id is None:
+                st.info("Ativo não encontrado na base de ativos.")
+            else:
+                _txs = get_transactions(asset_id=_asset_id)
+                if not _txs:
+                    st.info("Nenhuma transação encontrada para este ativo.")
+                else:
+                    _df_tx = pd.DataFrame(_txs)
+                    _df_tx["date"]     = pd.to_datetime(_df_tx["date"]).dt.strftime("%d/%m/%Y")
+                    _df_tx["quantity"] = pd.to_numeric(_df_tx["quantity"], errors="coerce")
+                    _df_tx["price"]    = pd.to_numeric(_df_tx["price"],    errors="coerce")
+                    _df_tx["total"]    = (_df_tx["quantity"] * _df_tx["price"]).round(2)
+
+                    # Quantidade acumulada por ordem cronológica
+                    _df_tx_sorted = _df_tx.sort_values("date")
+                    _qty_acum = []
+                    _running  = 0.0
+                    for _, r in _df_tx_sorted.iterrows():
+                        if str(r.get("type", "")).lower() in ("buy", "split"):
+                            _running += float(r["quantity"] or 0)
+                        elif str(r.get("type", "")).lower() == "sell":
+                            _running -= float(r["quantity"] or 0)
+                        _qty_acum.append(round(_running, 4))
+                    _df_tx_sorted = _df_tx_sorted.copy()
+                    _df_tx_sorted["saldo_acum"] = _qty_acum
+
+                    _type_map = {"buy": "Compra", "sell": "Venda", "split": "Desdobramento"}
+                    _df_tx_sorted["type"] = _df_tx_sorted["type"].map(
+                        lambda x: _type_map.get(str(x).lower(), str(x).capitalize())
+                    )
+
+                    _df_show = _df_tx_sorted[[
+                        "date", "type", "quantity", "price", "total", "saldo_acum"
+                    ]].copy()
+                    _df_show.columns = [
+                        "Data", "Tipo", "Quantidade", "Preço (R$)", "Total (R$)", "Saldo acumulado"
+                    ]
+                    _df_show["Preço (R$)"] = _df_show["Preço (R$)"].apply(
+                        lambda v: f"R$ {float(v):,.2f}" if pd.notna(v) else "—"
+                    )
+                    _df_show["Total (R$)"] = _df_show["Total (R$)"].apply(
+                        lambda v: f"R$ {float(v):,.2f}" if pd.notna(v) else "—"
+                    )
+
+                    st.dataframe(_df_show, use_container_width=True, hide_index=True)
+
+                    _custo_total = sum(
+                        float(r["quantity"] or 0) * float(r["price"] or 0)
+                        for _, r in _df_tx_sorted.iterrows()
+                        if str(r["Tipo"]) == "Compra"
+                    )
+                    _custo_vendas = sum(
+                        float(r["quantity"] or 0) * float(r["price"] or 0)
+                        for _, r in _df_tx_sorted.iterrows()
+                        if str(r["Tipo"]) == "Venda"
+                    )
+                    st.markdown(
+                        f'<div style="font-size:0.78rem;color:#8b9ab0;margin-top:6px;">'
+                        f'Total compras: <b style="color:#c8d4e0">R$ {_custo_total:,.2f}</b> &nbsp;·&nbsp; '
+                        f'Total vendas: <b style="color:#c8d4e0">R$ {_custo_vendas:,.2f}</b> &nbsp;·&nbsp; '
+                        f'Saldo final: <b style="color:#63cab7">{_running:,.4f} ações</b>'
+                        f'</div>',
+                        unsafe_allow_html=True,
+                    )
+        except Exception as _e:
+            st.warning(f"Não foi possível carregar o histórico: {_e}")
