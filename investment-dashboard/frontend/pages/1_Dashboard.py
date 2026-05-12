@@ -501,8 +501,8 @@ if not df_inc.empty and "amount" in df_inc.columns:
 # DY projetado = renda 12m / patrimônio atual (ou custo se sem cotação)
 _base_dy    = patrimonio if patrimonio > 0.1 * total_cost else total_cost
 dy_projetado = (renda_12m / _base_dy * 100) if _base_dy > 0 else 0.0
-# DY histórico (mantido para observações e radar)
-dy_carteira  = (renda_total / total_cost * 100) if total_cost > 0 else 0.0
+# DY carteira = 12m (usado no radar) — evita acumulação histórica que inflaria o score
+dy_carteira  = dy_projetado
 
 # ── Retorno 12 meses vs IPCA 12 meses ─────────────────────────────────────────
 #
@@ -566,7 +566,10 @@ if snapshots:
         _diag["inv_12m"]   = _inv_12m
         _diag["pl_12m"]    = _pl_12m
 
-        _base = patrimonio if patrimonio > 0 else 1.0
+        # Denominador correto: patrimônio 12 meses atrás (não o atual).
+        # Usar o patrimônio atual superestima o denominador quando há aportes no período,
+        # subestimando o retorno real da carteira.
+        _base = _mkt_12m if _mkt_12m > 0 else (patrimonio if patrimonio > 0 else 1.0)
 
         if _mkt_12m > 0 and _inv_12m > 0:
             _var_pl_12m        = _diag["pl_hoje"] - _pl_12m
@@ -585,10 +588,16 @@ if _retorno_total_pct is not None and _ipca_acum != -999.0:
 
 # ── Distribuição por tipo ──────────────────────────────────────────────────────
 
-type_cost = df.groupby("asset_type")["gross_cost"].sum().to_dict()
+# Usa valor de mercado quando disponível; fallback para custo.
+# Garante que distribuição, HHI e radar reflitam a posição real atual.
+_hhi_base  = df["market_value"].where(df["market_value"] > 0, df["gross_cost"])
+_hhi_total = float(_hhi_base.sum())
+
+df["_val_pct"] = _hhi_base
+type_val = df.groupby("asset_type")["_val_pct"].sum().to_dict()
 
 def _type_pct(t: str) -> float:
-    return (type_cost.get(t, 0.0) / total_cost * 100) if total_cost > 0 else 0.0
+    return (type_val.get(t, 0.0) / _hhi_total * 100) if _hhi_total > 0 else 0.0
 
 acoes_pct    = _type_pct("stock")
 fii_pct      = _type_pct("fii")
@@ -598,22 +607,21 @@ rf_pct       = _type_pct("renda_fixa")
 fundo_rf_pct = _type_pct("fundo_rf")
 renda_conservadora = tesouro_pct + rf_pct + fundo_rf_pct
 
-# HHI e N efetivo
-df["peso"] = df["gross_cost"] / total_cost if total_cost > 0 else 0.0
+df["peso"] = _hhi_base / _hhi_total if _hhi_total > 0 else 0.0
 hhi = float((df["peso"] ** 2).sum())
 n_efetivo = round(1 / hhi, 1) if hhi > 0 else float(n_ativos)
 
-# Top 1 ativo
-df_sorted = df.sort_values("gross_cost", ascending=False)
+# Top 1 ativo — ordena pela mesma base do HHI
+df_sorted   = df.assign(_sort_val=_hhi_base).sort_values("_sort_val", ascending=False)
 top1_row    = df_sorted.iloc[0]
 top1_ticker = str(top1_row["ticker"])
 top1_weight = float(top1_row["peso"]) * 100
 
 # Top setor
-sector_cost = df.groupby("sector")["gross_cost"].sum()
+sector_cost = df.groupby("sector")["_val_pct"].sum()
 if not sector_cost.empty:
-    top_sector      = str(sector_cost.idxmax())
-    top_sector_pct  = float(sector_cost.max() / total_cost * 100) if total_cost > 0 else 0.0
+    top_sector     = str(sector_cost.idxmax())
+    top_sector_pct = float(sector_cost.max() / _hhi_total * 100) if _hhi_total > 0 else 0.0
 else:
     top_sector     = "—"
     top_sector_pct = 0.0
@@ -726,7 +734,7 @@ with st.expander("🔍 Como foi calculado o Retorno aprox. vs IPCA (12m)?"):
         f"2. Resultado bruto 12m = Variação P&L + Proventos = "
         f"`{_fmt(_d['var_pl'])}` + `{_fmt(_d['renda_12m'])}` = "
         f"**`{_fmt((_d['var_pl'] or 0) + (_d['renda_12m'] or 0))}`**\n\n"
-        f"3. Retorno aprox. 12m = Resultado bruto / Patrimônio atual = "
+        f"3. Retorno aprox. 12m = Resultado bruto / Patrimônio inicial (12m atrás) = "
         f"**`{_fmtp(_d['retorno_12m'])}`**\n\n"
         f"4. IPCA 12m (BCB): **`{_fmtp(_d['ipca_12m'])}`**\n\n"
         f"5. Retorno vs IPCA = Retorno aprox. − IPCA = "
@@ -800,7 +808,7 @@ elif fii_pct > 0:
 # 5. Dividend Yield
 if dy_carteira > 5:
     observations.append(_obs("positivo",
-        f"Dividend Yield histórico de <b>{_pct(dy_carteira)}</b> — renda relevante sustentando o retorno."))
+        f"Dividend Yield (12m) de <b>{_pct(dy_carteira)}</b> — renda relevante sustentando o retorno."))
 
 # 6. Perfil conservador / agressivo
 if renda_conservadora > 60:
@@ -1011,7 +1019,7 @@ if renda_conservadora > 60:
 if dy_carteira > 5:
     actions.append(_action_card("positivo",
         "Dividendos representam retorno relevante",
-        f"DY histórico de {_pct(dy_carteira)} — monitorar calendário de pagamentos e sustentabilidade dos proventos."))
+        f"DY (12m) de {_pct(dy_carteira)} — monitorar calendário de pagamentos e sustentabilidade dos proventos."))
 
 if fii_pct > 0 and fii_pct < 5:
     actions.append(_action_card("info",

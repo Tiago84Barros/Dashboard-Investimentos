@@ -326,6 +326,10 @@ def _build_from_transactions(db: Session) -> list[dict]:
         total = Decimal(str(tx.total or 0))
 
         if tx.type in _BUY_TYPES:
+            # Se posição estava zerada, reinicia o ciclo de custo (venda total → recompra)
+            if bucket["quantity"] <= Decimal("0.001"):
+                bucket["quantity"] = Decimal("0")
+                bucket["gross_cost"] = Decimal("0")
             bucket["quantity"] += qty
             bucket["gross_cost"] += total
         elif tx.type in _SELL_TYPES:

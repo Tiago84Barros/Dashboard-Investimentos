@@ -403,7 +403,7 @@ st.markdown(f"""
   <div class="kpi-card">
     <div class="kpi-label">Custo filtrado</div>
     <div class="kpi-value">{_brs(sub_total, 0)}</div>
-    <div class="kpi-sub">{_br(sub_total/total*100, 1)}% do patrimônio total</div>
+    <div class="kpi-sub">{_br(sub_total/total*100, 1)}% do custo total da carteira</div>
   </div>
   <div class="kpi-card">
     <div class="kpi-label">Valorização de mercado</div>
@@ -852,7 +852,13 @@ with st.expander("⚙️ Configurar data de início de posição", expanded=Fals
                     _df_tx["date"]     = pd.to_datetime(_df_tx["date"], errors="coerce")
                     _df_tx["quantity"] = pd.to_numeric(_df_tx["quantity"], errors="coerce")
                     _df_tx["price"]    = pd.to_numeric(_df_tx["price"],    errors="coerce")
-                    _df_tx["total"]    = (_df_tx["quantity"] * _df_tx["price"]).round(2)
+                    # Usa o total original da transação (que pode incluir custos/corretagem).
+                    # Só recalcula qty×price onde o total original é zero/nulo.
+                    _df_tx["total"]    = pd.to_numeric(_df_tx.get("total", 0), errors="coerce").fillna(0)
+                    _no_total = _df_tx["total"] == 0
+                    _df_tx.loc[_no_total, "total"] = (
+                        _df_tx.loc[_no_total, "quantity"] * _df_tx.loc[_no_total, "price"]
+                    ).round(2)
 
                     # Filtra apenas compras e vendas, ordena por data
                     _df_tx = _df_tx[
