@@ -305,32 +305,6 @@ def _load_index_series(dates_iso: tuple) -> dict:
     return result
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
-def _load_ipca_acum(start_iso: str) -> float:
-    """
-    Retorna IPCA acumulado (%) desde start_iso até hoje via API BCB (série 433).
-    Retorna -999.0 em caso de erro ou dados insuficientes.
-    """
-    try:
-        start_ts  = pd.Timestamp(str(start_iso)[:10])
-        start_bcb = start_ts.strftime("%d/%m/%Y")
-        end_bcb   = pd.Timestamp.now().strftime("%d/%m/%Y")
-        url = (
-            f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados"
-            f"?formato=json&dataInicial={start_bcb}&dataFinal={end_bcb}"
-        )
-        r = requests.get(url, timeout=8)
-        r.raise_for_status()
-        raw = r.json()
-        if not raw:
-            return -999.0
-        acum = 1.0
-        for x in raw:
-            acum *= 1.0 + float(x["valor"].replace(",", ".")) / 100.0
-        return round((acum - 1.0) * 100.0, 2)
-    except Exception:
-        return -999.0
-
 
 def _normalize100(vals: list) -> list:
     """Normaliza lista para base 100 no primeiro valor não-None/não-zero."""
@@ -504,88 +478,6 @@ dy_projetado = (renda_12m / _base_dy * 100) if _base_dy > 0 else 0.0
 # DY carteira = 12m (usado no radar) — evita acumulação histórica que inflaria o score
 dy_carteira  = dy_projetado
 
-# ── Retorno 12 meses vs IPCA 12 meses ─────────────────────────────────────────
-#
-# Metodologia: variação do P&L nos últimos 12m + dividendos 12m
-#   variação_pl  = P&L_hoje − P&L_há_12m
-#   retorno_12m  = (variação_pl + renda_12m) / patrimônio_atual × 100
-#   vs_ipca      = retorno_12m − IPCA_12m
-#
-# Nota: sem dados de transações individuais não é possível calcular
-# retorno por cotas (TWR). O valor é aproximado — pode ser distorcido
-# por aportes relevantes, retiradas e snapshots incompletos.
-
-_vs_ipca_pct       = None
-_retorno_total_pct = None
-_ipca_acum         = -999.0
-
-# Variáveis de diagnóstico (exibidas no expander)
-_diag = {
-    "snap_date":     "—",
-    "mkt_12m":       None,
-    "inv_12m":       None,
-    "pl_12m":        None,
-    "mkt_hoje":      total_market,
-    "cost_hoje":     total_cost,
-    "pl_hoje":       total_market - total_cost,
-    "renda_12m":     renda_12m,
-    "var_pl":        None,
-    "retorno_12m":   None,
-    "ipca_12m":      None,
-    "vs_ipca":       None,
-    "metodo":        "aproximado",   # sem dados de cotas
-}
-
-_cutoff_12m    = pd.Timestamp.now(tz="UTC") - pd.DateOffset(months=12)
-_start_12m_iso = _cutoff_12m.date().isoformat()
-
-# IPCA dos últimos 12 meses (API BCB série 433)
-_ipca_acum = _load_ipca_acum(_start_12m_iso)
-if _ipca_acum != -999.0:
-    _diag["ipca_12m"] = _ipca_acum
-
-# Snapshot mais próximo de 12 meses atrás
-if snapshots:
-    _df_kpi = pd.DataFrame(snapshots)
-    _df_kpi["report_date"] = pd.to_datetime(_df_kpi["report_date"], errors="coerce", utc=True)
-    _df_kpi = _df_kpi.dropna(subset=["report_date"]).sort_values("report_date")
-
-    for _c in ["total_market", "total_invested"]:
-        if _c in _df_kpi.columns:
-            _df_kpi[_c] = pd.to_numeric(_df_kpi[_c], errors="coerce").fillna(0.0)
-
-    _before_12m = _df_kpi[_df_kpi["report_date"] <= _cutoff_12m]
-    if not _before_12m.empty:
-        _snap_12m = _before_12m.iloc[-1]
-        _mkt_12m  = float(_snap_12m.get("total_market",  0) or 0)
-        _inv_12m  = float(_snap_12m.get("total_invested", 0) or 0)
-        _pl_12m   = _mkt_12m - _inv_12m
-
-        _diag["snap_date"] = str(_snap_12m.get("report_date", ""))[:10]
-        _diag["mkt_12m"]   = _mkt_12m
-        _diag["inv_12m"]   = _inv_12m
-        _diag["pl_12m"]    = _pl_12m
-
-        # Denominador correto: patrimônio 12 meses atrás (não o atual).
-        # Usar o patrimônio atual superestima o denominador quando há aportes no período,
-        # subestimando o retorno real da carteira.
-        _base = _mkt_12m if _mkt_12m > 0 else (patrimonio if patrimonio > 0 else 1.0)
-
-        if _mkt_12m > 0 and _inv_12m > 0:
-            _var_pl_12m        = _diag["pl_hoje"] - _pl_12m
-            _retorno_total_pct = (_var_pl_12m + renda_12m) / _base * 100
-            _diag["var_pl"]    = _var_pl_12m
-        elif _mkt_12m > 0:
-            _var_pl_12m        = patrimonio - _mkt_12m
-            _retorno_total_pct = (_var_pl_12m + renda_12m) / _base * 100
-            _diag["var_pl"]    = _var_pl_12m
-
-        _diag["retorno_12m"] = _retorno_total_pct
-
-if _retorno_total_pct is not None and _ipca_acum != -999.0:
-    _vs_ipca_pct      = _retorno_total_pct - _ipca_acum
-    _diag["vs_ipca"]  = _vs_ipca_pct
-
 # ── Distribuição por tipo ──────────────────────────────────────────────────────
 
 # Usa valor de mercado quando disponível; fallback para custo.
@@ -633,17 +525,6 @@ else:
 res_color = "kpi-pos" if resultado_abs >= 0 else "kpi-neg"
 res_sign  = "+" if resultado_abs >= 0 else ""
 
-# ── vs IPCA helpers ────────────────────────────────────────────────────────────
-_ipca_color    = "kpi-neu"
-_ipca_val_html = "—"
-_ipca_sub_html = "Dados IPCA indisponíveis"
-if _vs_ipca_pct is not None:
-    _ipca_sign     = "+" if _vs_ipca_pct >= 0 else ""
-    _ipca_color    = "kpi-pos" if _vs_ipca_pct >= 0 else "kpi-neg"
-    _ipca_val_html = f"{_ipca_sign}{_pct(_vs_ipca_pct)} ≈"
-    _rt = _retorno_total_pct if _retorno_total_pct is not None else 0.0
-    _ipca_sub_html = f"IPCA 12m: {_pct(_ipca_acum)} | Retorno aprox.: {_pct(_rt)}"
-
 st.markdown(
     f"""
 <div class="kpi-grid">
@@ -678,11 +559,6 @@ st.markdown(
     <div class="kpi-sub">Renda 12m / Patrimônio atual</div>
   </div>
   <div class="kpi-card">
-    <div class="kpi-label">Retorno aprox. vs IPCA (12m)</div>
-    <div class="kpi-value {_ipca_color}">{_ipca_val_html}</div>
-    <div class="kpi-sub">{_ipca_sub_html}</div>
-  </div>
-  <div class="kpi-card">
     <div class="kpi-label">Nº de Ativos</div>
     <div class="kpi-value kpi-neu">{n_ativos}</div>
     <div class="kpi-sub">N efetivo: {n_efetivo}</div>
@@ -692,55 +568,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-with st.expander("🔍 Como foi calculado o Retorno aprox. vs IPCA (12m)?"):
-    st.markdown(
-        "**Metodologia:** variação do resultado acumulado (market − custo) nos últimos 12 meses "
-        "somada aos proventos recebidos, dividida pelo patrimônio atual.\n\n"
-        "⚠️ **Este valor é aproximado.** Pode ser distorcido por:\n"
-        "- Aportes ou retiradas relevantes durante o período\n"
-        "- Importação de novos ativos (ex.: carteira internacional)\n"
-        "- Snapshots com dados incompletos ou inconsistentes\n\n"
-        "Para um retorno preciso seria necessário calcular por **sistema de cotas** "
-        "(cada aporte compra cotas; cada retirada vende cotas; o retorno mede a valorização "
-        "da cota, não do patrimônio total). Isso requer histórico de transações individuais, "
-        "que ainda não está disponível neste dashboard."
-    )
-
-    st.markdown("---")
-    st.markdown("**📋 Dados usados no cálculo:**")
-
-    _d = _diag
-    _fmt = lambda v: _brs(v, 2) if v is not None else "—"
-    _fmtp = lambda v: _pct(v) if v is not None else "—"
-
-    col1, col2 = st.columns(2)
-    with col1:
-        st.markdown("**Snapshot base (12m atrás)**")
-        st.markdown(f"- Data do snapshot: `{_d['snap_date']}`")
-        st.markdown(f"- Valor de mercado (12m atrás): `{_fmt(_d['mkt_12m'])}`")
-        st.markdown(f"- Capital investido (12m atrás): `{_fmt(_d['inv_12m'])}`")
-        st.markdown(f"- P&L (12m atrás): `{_fmt(_d['pl_12m'])}`")
-    with col2:
-        st.markdown("**Situação atual**")
-        st.markdown(f"- Valor de mercado hoje: `{_fmt(_d['mkt_hoje'])}`")
-        st.markdown(f"- Custo total hoje: `{_fmt(_d['cost_hoje'])}`")
-        st.markdown(f"- P&L hoje: `{_fmt(_d['pl_hoje'])}`")
-        st.markdown(f"- Proventos 12m: `{_fmt(_d['renda_12m'])}`")
-
-    st.markdown("**🧮 Cálculo passo a passo**")
-    st.markdown(
-        f"1. Variação do P&L em 12m = P&L hoje − P&L há 12m = "
-        f"`{_fmt(_d['pl_hoje'])}` − `{_fmt(_d['pl_12m'])}` = **`{_fmt(_d['var_pl'])}`**\n\n"
-        f"2. Resultado bruto 12m = Variação P&L + Proventos = "
-        f"`{_fmt(_d['var_pl'])}` + `{_fmt(_d['renda_12m'])}` = "
-        f"**`{_fmt((_d['var_pl'] or 0) + (_d['renda_12m'] or 0))}`**\n\n"
-        f"3. Retorno aprox. 12m = Resultado bruto / Patrimônio inicial (12m atrás) = "
-        f"**`{_fmtp(_d['retorno_12m'])}`**\n\n"
-        f"4. IPCA 12m (BCB): **`{_fmtp(_d['ipca_12m'])}`**\n\n"
-        f"5. Retorno vs IPCA = Retorno aprox. − IPCA = "
-        f"`{_fmtp(_d['retorno_12m'])}` − `{_fmtp(_d['ipca_12m'])}` = "
-        f"**`{_fmtp(_d['vs_ipca'])}`**"
-    )
 
 st.markdown("<hr class='section-divider'>", unsafe_allow_html=True)
 
