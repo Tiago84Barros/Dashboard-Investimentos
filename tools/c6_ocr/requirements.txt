@@ -1,0 +1,6 @@
+pypdfium2
+rapidocr-onnxruntime
+onnxruntime
+reportlab
+pdfplumber
+Pillow
